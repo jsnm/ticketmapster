@@ -29,11 +29,76 @@ tasks:
     cmds:
       - npm --prefix web run build
 
+
+
+
+
   dev:
-    desc: Build React and run the full app on localhost port 8787 by default
+    desc: Run Go and Vite with hot reloading. Signs in with tsidp by default; pass AUTH=local for one local identity
+    vars:
+      AUTH: '{{.AUTH | default "oidc"}}'
+    preconditions:
+      - sh: '[ "{{.AUTH}}" = oidc ] || [ "{{.AUTH}}" = local ]'
+        msg: AUTH must be oidc or local.
+    cmds:
+      - task: dev:{{.AUTH}}
+
+  dev:oidc:
+    internal: true
+    dotenv: ['.env.auth']
+    preconditions:
+      - sh: test -n "$OIDC_ISSUER" && test -n "$OIDC_CLIENT_ID" && test -n "$OIDC_CLIENT_SECRET" && test -n "$OIDC_REDIRECT_URL"
+        msg: Configure all four OIDC variables in .env.auth or your environment first, or run task dev AUTH=local.
+    cmds:
+      - echo "Open the HTTPS Serve URL from OIDC_REDIRECT_URL. Serve must proxy to http://127.0.0.1:18787."
+      - task: dev:oidc:run
+
+  dev:oidc:run:
+    internal: true
+    deps: [dev:oidc:go, dev:oidc:vite]
+
+  dev:oidc:go:
+    internal: true
+    deps: [web:build]
+    dotenv: ['.env.auth']
+    env:
+      SERVE_SOCKET: '{{.ROOT_DIR}}/data/dev.sock'
+    cmds:
+      - mkdir -p -m 700 data
+      - rm -f data/dev.sock
+      - go run ./cmd/ticketmapster
+
+  dev:oidc:vite:
+    internal: true
+    deps: [web:deps]
+    env:
+      TICKETMAPSTER_API: 'unix:{{.ROOT_DIR}}/data/dev.sock'
+      VITE_PORT: '18787'
+      VITE_HMR_CLIENT_PORT: '8443'
+    cmds:
+      - npm --prefix web run dev
+
+  dev:local:
+    internal: true
+    cmds:
+      - echo "Open http://127.0.0.1:5187"
+      - task: dev:local:run
+
+  dev:local:run:
+    internal: true
+    deps: [dev:local:go, dev:local:vite]
+
+  dev:local:go:
+    internal: true
     deps: [web:build]
     cmds:
       - go run ./cmd/ticketmapster
+
+  dev:local:vite:
+    internal: true
+    deps: [web:deps]
+    cmds:
+      - npm --prefix web run dev
 
   build:
     desc: Build the standalone TicketMapster binary
@@ -101,14 +166,3 @@ tasks:
       - chmod 700 data/tsidp
       - exec .tools/tsidp -dir ./data/tsidp -hostname ticketmapster-idp
 
-  dev:auth:
-    desc: Start TicketMapster with required OIDC settings behind Tailscale Serve
-    dotenv: ['.env.auth']
-    env:
-      TAILSCALE_SERVE: '1'
-    preconditions:
-      - sh: test -n "$OIDC_ISSUER" && test -n "$OIDC_CLIENT_ID" && test -n "$OIDC_CLIENT_SECRET" && test -n "$OIDC_REDIRECT_URL"
-        msg: Configure all four OIDC variables in .env.auth or your environment first.
-    cmds:
-      - task: web:build
-      - go run ./cmd/ticketmapster

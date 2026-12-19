@@ -15,9 +15,12 @@ Try it on this repository: import `jsnm/ticketmapster`.
 Install Go 1.26, Node.js 22.12+ with npm and [Task v3](https://taskfile.dev/). Run these commands from the repository root.
 
     task setup
-    task dev
+    task dev AUTH=local
 
-Open http://127.0.0.1:8787 with default settings. Restart task dev after edits to rebuild the embedded frontend. The server inherits your authentication and listener settings.
+`task dev` runs the Go server and Vite together. Vite serves React with hot reloading and forwards /api, /auth and /healthz to Go. Go changes still need a restart.
+
+- `task dev` signs in with tsidp. It needs .env.auth (see [Local tsidp development](#local-tsidp-development)). Vite listens on 127.0.0.1:18787, where Tailscale Serve points, and Go listens on the Unix socket data/dev.sock. Open the HTTPS Serve URL.
+- `task dev AUTH=local` uses one local identity without sign-in. Go listens on 127.0.0.1:8787 and Vite on http://127.0.0.1:5187. Open the Vite URL.
 
 | Command | Purpose |
 | --- | --- |
@@ -28,6 +31,8 @@ Open http://127.0.0.1:8787 with default settings. Restart task dev after edits t
 | `task fmt` | Format Go files |
 | `task lint` | Check formatting and run go vet |
 | `task check` | Run tests and lint |
+| `task dev` | Run Go and Vite with hot reloading, signing in with tsidp |
+| `task dev AUTH=local` | The same with one local identity and no sign-in |
 | `task web:build` | Build the React bundle |
 | `task build` | Compile the standalone binary |
 | `task clean` | Remove the binary and web/dist while preserving SQLite data |
@@ -114,7 +119,7 @@ Run `task tsidp:install` to build tsidp v0.0.23 under .tools. Go can download th
    ]
    ```
 3. In the repository root create a private, Git-ignored .env.auth file (mode 600) or export the four variables below. Replace the example hostnames and credentials.
-4. Run `task dev:auth` in a second terminal. It requires all four settings, builds React and starts Go on 127.0.0.1:18787. Leave SERVE_SOCKET unset. Use the HTTPS Serve URL configured above. Sign in and verify /api/me shows oidc.
+4. Run `task dev` in a second terminal. It requires all four settings, starts Vite on 127.0.0.1:18787 behind the Serve URL configured above and runs Go on data/dev.sock. Sign in and verify /api/me shows oidc. To run the embedded build without Vite, use `TAILSCALE_SERVE=1 go run ./cmd/ticketmapster` with the same variables.
 
 ```dotenv
 OIDC_ISSUER=https://ticketmapster-idp.example.ts.net
@@ -128,5 +133,5 @@ The issuer and app are separate tailnet endpoints. Use the exact issuer returned
 ### Troubleshooting
 
 - **The app URL does not load.** Serve publishes the app on the port given to `tailscale serve`, 8443 above. Open `https://<machine>.<tailnet>.ts.net:8443/`, not the bare hostname. `tailscale serve status` shows the mapping.
-- **`task dev:auth` exits with `context deadline exceeded` fetching openid-configuration.** The server could not reach the issuer at startup. Check that the tsidp node is online with `tailscale status` or `tailscale ping ticketmapster-idp`. If tsidp's node was logged out, its log in data/tsidp asks you to visit a login URL again. Disabling key expiry for the tsidp node avoids repeats.
+- **`task dev` exits with `context deadline exceeded` fetching openid-configuration.** The server could not reach the issuer at startup. Check that the tsidp node is online with `tailscale status` or `tailscale ping ticketmapster-idp`. If tsidp's node was logged out, its log in data/tsidp asks you to visit a login URL again. Disabling key expiry for the tsidp node avoids repeats.
 - **The redirect is rejected.** The client's registered redirect URI, OIDC_REDIRECT_URL and the browser origin must match exactly, including the port.
