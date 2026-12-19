@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
-import { today, iso, num, layout, example } from "./model";
+import { today, iso, num, layout, example, schedule, conflicts } from "./model";
 import "./style.css";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -70,8 +70,10 @@ function Empty({ title, children }) {
 const DAY = 28;
 const LABEL = 340;
 
-function Timeline({ items, edit }) {
+function Timeline({ items, edit, plan, clashes }) {
   const ref = useRef();
+  const [drag, setDrag] = useState(null);
+  const moved = useRef(false);
   const now = today();
   const dates = items.filter((t) => t.start);
   const first = Math.min(...dates.map((t) => num(t.start)), now) - 3;
@@ -84,11 +86,7 @@ function Timeline({ items, edit }) {
     .filter((n, i) => i === 0 || iso(n).endsWith("-01"))
     .map((n) => ({
       n,
-      label: new Date(iso(n)).toLocaleDateString("en-US", {
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      }),
+      label: new Date(iso(n)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }),
     }));
 
   useEffect(() => {
@@ -97,8 +95,49 @@ function Timeline({ items, edit }) {
     if (el) el.scrollLeft = Math.max(0, x(now) - Math.max(0, el.clientWidth - label) * 0.3);
   }, []);
 
+  // Dragging: move a bar, resize either edge, or draw dates on an unscheduled row.
+  const dayAt = (e, track) => first + Math.floor((e.clientX - track.getBoundingClientRect().left) / DAY);
+  function begin(e, t, kind) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const track = e.currentTarget.closest(".tl-track");
+    track.setPointerCapture(e.pointerId);
+    const at = dayAt(e, track);
+    const start = t.start ? num(t.start) : at;
+    const end = t.start ? num(t.end) : at;
+    moved.current = false;
+    setDrag({ id: t.id, kind, at, start, end, from: { start, end } });
+  }
+  function update(e) {
+    if (!drag) return;
+    const delta = dayAt(e, e.currentTarget) - drag.at;
+    if (delta) moved.current = true;
+    const { start, end } = drag.from;
+    let next;
+    if (drag.kind === "move") next = { start: start + delta, end: end + delta };
+    else if (drag.kind === "start") next = { start: Math.min(start + delta, end), end };
+    else if (drag.kind === "end") next = { start, end: Math.max(end + delta, start) };
+    else next = { start: Math.min(drag.at, drag.at + delta), end: Math.max(drag.at, drag.at + delta) };
+    setDrag({ ...drag, ...next });
+  }
+  function finishDrag() {
+    if (!drag) return;
+    const changed = drag.kind === "create" || drag.start !== drag.from.start || drag.end !== drag.from.end;
+    if (changed) {
+      moved.current = true;
+      plan(drag.id, iso(drag.start), iso(drag.end)).finally(() => setDrag(null));
+    } else setDrag(null);
+  }
+  useEffect(() => {
+    if (!drag) return;
+    const cancel = (e) => e.key === "Escape" && (setDrag(null), (moved.current = true));
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [drag]);
+
   return (
-    <div className="tl" ref={ref}>
+    <div className={"tl" + (drag ? " dragging" : "")} ref={ref}>
       <div className="tl-inner" style={{ width: LABEL + width }}>
         <div className="tl-head">
           <div className="tl-corner">Issue</div>
@@ -115,7 +154,11 @@ function Timeline({ items, edit }) {
                 <span
                   key={n}
                   style={{ width: DAY }}
-                  className={(n === now ? "today " : "") + (weekend(n) ? "weekend" : "")}
+                  className={
+                    (n === now ? "today " : "") +
+                    (weekend(n) ? "weekend " : "") +
+                    (drag && n >= drag.start && n <= drag.end ? "picked" : "")
+                  }
                 >
                   {Number(iso(n).slice(-2))}
                 </span>
@@ -132,8 +175,20 @@ function Timeline({ items, edit }) {
           </div>
           {items.map((t) => {
             const s = state(t, items);
+            const live = drag?.id === t.id;
+            const start = live ? drag.start : t.start && num(t.start);
+            const end = live ? drag.end : t.start && num(t.end);
+            const clash = clashes.has(t.id);
             return (
-              <button key={t.id} data-nav className="tl-row" onClick={() => edit(t)}>
+              <button
+                key={t.id}
+                data-nav
+                className={"tl-row" + (live ? " live" : "")}
+                onClick={() => {
+                  if (moved.current) return (moved.current = false);
+                  edit(t);
+                }}
+              >
                 <span className="tl-label">
                   <StatusIcon status={s} />
                   <span className="id">#{t.id}</span>
@@ -141,28 +196,45 @@ function Timeline({ items, edit }) {
                     {t.title}
                   </span>
                 </span>
-                <span className="tl-track" style={{ width }}>
-                  {t.start ? (
+                <span
+                  className="tl-track"
+                  style={{ width }}
+                  onPointerDown={(e) => !t.start && !t.done && begin(e, t, "create")}
+                  onPointerMove={update}
+                  onPointerUp={finishDrag}
+                  onPointerCancel={() => setDrag(null)}
+                >
+                  {start !== "" ? (
                     <>
                       <span
-                        className={"bar " + s}
-                        style={{
-                          left: x(num(t.start)) + 2,
-                          width: (num(t.end) - num(t.start) + 1) * DAY - 4,
-                        }}
-                        title={shortDate(num(t.start)) + " – " + shortDate(num(t.end))}
-                      />
-                      <span className="bar-label" style={{ left: x(num(t.end) + 1) + 6 }}>
+                        className={"bar " + s + (clash ? " conflict" : "")}
+                        style={{ left: x(start) + 2, width: (end - start + 1) * DAY - 4 }}
+                        title={clash ? "Starts before a blocker finishes" : undefined}
+                        onPointerDown={(e) => !t.done && begin(e, t, "move")}
+                      >
+                        {!t.done && (
+                          <>
+                            <i className="grip start" onPointerDown={(e) => begin(e, t, "start")} />
+                            <i className="grip end" onPointerDown={(e) => begin(e, t, "end")} />
+                          </>
+                        )}
+                      </span>
+                      <span className="bar-label" style={{ left: x(end + 1) + 6 }}>
+                        {clash && <span className="clash">Conflict</span>}
                         {t.title}
-                        <span>
-                          {shortDate(num(t.start))} – {shortDate(num(t.end))}
+                        <span className="dates">
+                          {shortDate(start)} – {shortDate(end)}
+                          {" · "}
+                          {end - start + 1}d
                         </span>
                       </span>
                     </>
                   ) : (
-                    <span className="bar ghost" style={{ left: x(now) + 4 }}>
-                      Schedule
-                    </span>
+                    !t.done && (
+                      <span className="bar ghost" style={{ left: x(now) + 4 }}>
+                        Drag to schedule
+                      </span>
+                    )
                   )}
                 </span>
               </button>
@@ -178,7 +250,7 @@ function Timeline({ items, edit }) {
 
 const COL = 264, NODE_W = 220, NODE_H = 64, GAP = 84, PAD = 32;
 
-function Graph({ items, edit }) {
+function Graph({ items, edit, clashes }) {
   const [hover, setHover] = useState(null);
   let columns;
   try {
@@ -236,7 +308,7 @@ function Graph({ items, edit }) {
             <button
               key={t.id}
               data-nav
-              className={"node" + (hover && !near.has(t.id) ? " dim" : "") + (hover === t.id ? " active" : "")}
+              className={"node" + (hover && !near.has(t.id) ? " dim" : "") + (hover === t.id ? " active" : "") + (clashes.has(t.id) ? " conflict" : "")}
               style={pos[t.id]}
               onClick={() => edit(t)}
               onMouseEnter={() => setHover(t.id)}
@@ -522,6 +594,96 @@ function Editor({ ticket, items, save, close, repo }) {
   );
 }
 
+function Scheduler({ items, close, apply, initialMode }) {
+  const [mode, setMode] = useState(initialMode);
+  const [from, setFrom] = useState(iso(today()));
+  const [days, setDays] = useState(2);
+  const [skip, setSkip] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const byId = new Map(items.map((t) => [t.id, t]));
+  let changes = [];
+  let error = "";
+  try {
+    if (!from) throw Error("Choose a start date.");
+    changes = schedule(items, { mode, from: num(from), days: Math.max(1, Math.min(60, Number(days) || 1)), skipWeekends: skip });
+  } catch (e) {
+    error = e.message;
+  }
+  const range = (d) => shortDate(num(d.start)) + " – " + shortDate(num(d.end));
+  const modes = [
+    ["unscheduled", "Unscheduled only", "Date issues that have no dates. Scheduled issues stay put."],
+    ["conflicts", "Fix conflicts", "Also push issues that start before a blocker finishes."],
+    ["pack", "Pack everything", "Move every open issue as early as its blockers allow."],
+  ];
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    await apply(changes);
+    setBusy(false);
+  }
+  return (
+    <Modal close={close} kind="center wide" label="Auto-schedule">
+      <form onSubmit={submit} className="scheduler">
+        <h2>Auto-schedule</h2>
+        <p className="muted">Issues start the working day after their open blockers finish. Closed issues never move.</p>
+        <div className="modes" role="radiogroup" aria-label="What to schedule">
+          {modes.map(([key, label, about]) => (
+            <label key={key} className={mode === key ? "on" : ""}>
+              <input type="radio" name="mode" value={key} checked={mode === key} onChange={() => setMode(key)} {...(mode === key ? { "data-autofocus": true } : {})} />
+              <strong>{label}</strong>
+              <span>{about}</span>
+            </label>
+          ))}
+        </div>
+        <div className="options">
+          <label>
+            Start no earlier than
+            <input type="date" value={from} required onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label>
+            Length of new work
+            <span className="suffix">
+              <input type="number" min="1" max="60" value={days} onChange={(e) => setDays(e.target.value)} />
+              days
+            </span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
+            Skip weekends
+          </label>
+        </div>
+        <h3>{changes.length ? changes.length + (changes.length === 1 ? " issue changes" : " issues change") : "Nothing to change"}</h3>
+        {changes.length > 0 && (
+          <ul className="preview">
+            {changes.map((c) => {
+              const t = byId.get(c.id);
+              return (
+                <li key={c.id}>
+                  <StatusIcon status={state(t, items)} />
+                  <span className="id">#{c.id}</span>
+                  <span className="title">{t.title}</span>
+                  <span className="old">{t.start ? range(t) : "Unscheduled"}</span>
+                  <span className="arrow">→</span>
+                  <span className="new">{range(c)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p role="alert">{error}</p>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={!changes.length || busy}>
+            {busy ? "Applying…" : "Apply"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function Import({ close, load, repo }) {
   const [busy, set] = useState(false);
   const [error, warn] = useState("");
@@ -637,6 +799,7 @@ function Planner({ user }) {
   const [modal, open] = useState(null);
   const { repo, projects } = db;
   const { items, revision } = projects[repo];
+  const clashes = useMemo(() => conflicts(items), [items]);
 
   useEffect(() => {
     api("projects")
@@ -662,6 +825,21 @@ function Planner({ user }) {
     set((old) => ({ repo: p.repo, projects: { ...old.projects, [p.repo]: p } }));
     open(null);
   }
+  async function applyPlans(changes) {
+    if (!changes.length) return;
+    const byId = new Map(items.map((t) => [t.id, t]));
+    if (repo === "Demo") {
+      const next = new Map(changes.map((c) => [c.id, c]));
+      return save({ repo, items: items.map((t) => (next.has(t.id) ? { ...t, ...next.get(t.id) } : t)) });
+    }
+    try {
+      const plans = changes.map((c) => ({ id: c.id, start: c.start, end: c.end, local: byId.get(c.id).local || [] }));
+      save(await api("plan", { repo, revision, plans }));
+    } catch (e) {
+      warn("Could not save the schedule. " + e.message);
+    }
+  }
+  const plan = (id, start, end) => applyPlans([{ id, start, end }]);
   async function refresh() {
     if (repo === "Demo" || syncing) return;
     setSyncing(true);
@@ -700,6 +878,7 @@ function Planner({ user }) {
       if (k === "t") switchView("Gantt");
       else if (k === "g") switchView("DAG");
       else if (k === "i") open("import");
+      else if (k === "s") open("schedule");
       else if (k === "r") refresh();
       else if (k === "j" || k === "k" || e.key === "ArrowDown" || e.key === "ArrowUp") {
         const els = [...document.querySelectorAll("[data-nav]")];
@@ -734,6 +913,8 @@ function Planner({ user }) {
   const commands = [
     { group: "Views", label: "Timeline", key: "T", icon: viewIcon.Gantt, run: () => switchView("Gantt") },
     { group: "Views", label: "Dependency graph", key: "G", icon: viewIcon.DAG, run: () => switchView("DAG") },
+    { group: "Actions", label: "Auto-schedule…", key: "S", run: () => open("schedule") },
+    ...(clashes.size ? [{ group: "Actions", label: "Fix " + clashes.size + " schedule conflict" + (clashes.size === 1 ? "" : "s"), run: () => open("schedule:conflicts") }] : []),
     { group: "Actions", label: "Import repository…", key: "I", run: () => open("import") },
     ...(repo !== "Demo" ? [{ group: "Actions", label: "Refresh " + repo + " from GitHub", key: "R", run: refresh }] : []),
     ...(user.mode === "oidc" ? [{ group: "Actions", label: "Sign out", run: logout }] : []),
@@ -818,6 +999,18 @@ function Planner({ user }) {
               </span>
             ))}
           </div>
+          {clashes.size > 0 && (
+            <button className="clash-chip" onClick={() => open("schedule:conflicts")} title="Issues that start before a blocker finishes">
+              {clashes.size} conflict{clashes.size === 1 ? "" : "s"}
+            </button>
+          )}
+          <button className="secondary" onClick={() => open("schedule")} title="Auto-schedule (S)">
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                <rect x="1.75" y="2.75" width="10.5" height="9.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                <path d="M1.75 5.75h10.5M4.5 1.5v2.5M9.5 1.5v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            Schedule
+          </button>
           {repo !== "Demo" && (
             <button className="secondary" onClick={refresh} disabled={syncing} title="Refresh from GitHub (R)">
               <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className={syncing ? "spin" : ""}>
@@ -838,7 +1031,7 @@ function Planner({ user }) {
           </div>
         )}
         <section className="view">
-          <Chart items={items} edit={open} />
+          <Chart items={items} edit={open} plan={plan} clashes={clashes} />
         </section>
         <footer className="hints">
           <span>
@@ -855,14 +1048,25 @@ function Planner({ user }) {
             <Kbd>T</Kbd>
             <Kbd>G</Kbd> Views
           </span>
+          <span>
+            <Kbd>S</Kbd> Schedule
+          </span>
           <span className="note">
-            {view === "DAG" ? "Arrows point from blocker to blocked. " : ""}
+            {view === "DAG" ? "Arrows point from blocker to blocked. " : "Drag bars to move or resize. "}
             {repo === "Demo" ? "Sample changes last until reload." : "Plans save automatically. GitHub links are read-only."}
           </span>
         </footer>
       </main>
 
       {modal === "palette" && <Palette commands={commands} close={() => open(null)} />}
+      {typeof modal === "string" && modal.startsWith("schedule") && (
+        <Scheduler
+          items={items}
+          initialMode={modal === "schedule:conflicts" ? "conflicts" : clashes.size ? "conflicts" : "unscheduled"}
+          close={() => open(null)}
+          apply={applyPlans}
+        />
+      )}
       {modal === "import" && (
         <Import repo={repo} close={() => open(null)} load={async (name) => save(await api("sync", { repo: name }))} />
       )}
