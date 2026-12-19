@@ -1,0 +1,81 @@
+version: '3'
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  setup:
+    aliases: [deps]
+    desc: Download Go modules and install locked frontend dependencies
+    cmds:
+      - go mod download
+      - go mod verify
+      - npm --prefix web ci --no-audit --no-fund
+
+  web:deps:
+    internal: true
+    status:
+      - test -x web/node_modules/.bin/vite
+      - test web/node_modules/.package-lock.json -nt web/package-lock.json
+      - test web/node_modules/.package-lock.json -nt web/package.json
+    cmds:
+      - npm --prefix web ci --no-audit --no-fund
+
+  web:build:
+    desc: Build the React bundle for Go embedding
+    deps: [web:deps]
+    run: once
+    cmds:
+      - npm --prefix web run build
+
+  dev:
+    desc: Build React and run the full app on localhost port 8787 by default
+    deps: [web:build]
+    cmds:
+      - go run ./cmd/ticketmapster
+
+  build:
+    desc: Build the standalone TicketMapster binary
+    deps: [web:build]
+    cmds:
+      - go build -o ticketmapster ./cmd/ticketmapster
+
+  test:
+    desc: Run frontend and Go tests
+    deps: [web:build]
+    cmds:
+      - npm --prefix web test
+      - go test ./... {{.CLI_ARGS}}
+
+  race:
+    desc: Run Go tests with race detection
+    deps: [web:build]
+    cmds:
+      - go test -race ./...
+
+  fmt:
+    desc: Format Go sources
+    cmds:
+      - gofmt -w cmd internal web/assets.go
+
+  lint:
+    desc: Check Go formatting and run go vet
+    deps: [web:build]
+    cmds:
+      - |
+        files=$(gofmt -l cmd internal web/assets.go)
+        if [ -n "$files" ]; then echo "$files"; exit 1; fi
+      - go vet ./...
+
+  check:
+    desc: Run tests and lint
+    cmds:
+      - task: test
+      - task: lint
+
+  clean:
+    desc: Remove the compiled binary and generated frontend bundle
+    cmds:
+      - rm -f ./ticketmapster
+      - rm -rf ./web/dist

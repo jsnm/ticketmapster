@@ -2,7 +2,29 @@
 
 Plan GitHub issues on a Gantt chart or dependency graph. One Go process embeds React and stores each user's projects in SQLite. Public repository imports are read-only.
 
-## Build and run
+## Development with Task
+
+Install Go 1.26, Node.js 22.12+ with npm and [Task v3](https://taskfile.dev/). Run these commands from the repository root.
+
+    task setup
+    task dev
+
+Open http://127.0.0.1:8787 with default settings. Restart task dev after edits to rebuild the embedded frontend. The server inherits your authentication and listener settings.
+
+| Command | Purpose |
+| --- | --- |
+| `task` | List commands |
+| `task setup` or `task deps` | Download and verify Go modules and install frontend dependencies from the lockfile |
+| `task test` | Run React model and Go tests |
+| `task race` | Run Go tests with the race detector |
+| `task fmt` | Format Go files |
+| `task lint` | Check formatting and run go vet |
+| `task check` | Run tests and lint |
+| `task web:build` | Build the React bundle |
+| `task build` | Compile the standalone binary |
+| `task clean` | Remove the binary and web/dist while preserving SQLite data |
+
+## Build and run without Task
 
     cd web
     npm ci
