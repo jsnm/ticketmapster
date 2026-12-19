@@ -2,6 +2,14 @@
 
 Plan GitHub issues on a Gantt chart or dependency graph. One Go process embeds React and stores each user's projects in SQLite. Public repository imports are read-only.
 
+TicketMapster imports a repository's issues and their native GitHub blocked-by relationships, then lets you add dates and local prerequisites to see what can start, what is waiting and what the critical chains are. It can run as a local tool, behind Tailscale Serve with tailnet identity, or with OIDC sign-in through [tsidp](https://github.com/tailscale/tsidp).
+
+## How this was built
+
+This project was written mostly by an AI coding agent (Claude Code), with me setting the scope, design constraints and acceptance criteria, and running it against a real tailnet and tsidp. I treat the generated code like any unreviewed contribution: it has tests, a race-detector run and lint, and its known weaknesses are tracked as [issues](https://github.com/jsnm/ticketmapster/issues) that form a production-hardening plan, linked with GitHub blocked-by relationships so TicketMapster can plan its own work.
+
+Try it on this repository: import `jsnm/ticketmapster`.
+
 ## Development with Task
 
 Install Go 1.26, Node.js 22.12+ with npm and [Task v3](https://taskfile.dev/). Run these commands from the repository root.
@@ -74,6 +82,10 @@ Sessions expire after eight hours. SQLite stores hashes of session tokens. Prote
 
 With all four OIDC variables unset, the default standalone server binds to 127.0.0.1:8787 under one local identity. Never forward this mode. TAILSCALE_SERVE=1 binds to 127.0.0.1:18787 and SERVE_SOCKET selects a Unix socket. Without OIDC, either proxy mode requires Tailscale-User-Login and trusts the proxy. Processes with access to the listener can forge this header. Only use header mode on a trusted host.
 
+## Roadmap
+
+Planned work is tracked in [GitHub issues](https://github.com/jsnm/ticketmapster/issues). Highlights include authenticated and rate-limit-aware GitHub sync, structured logging and metrics, graceful shutdown, CI with vulnerability scanning, an embedded tsnet mode that takes identity from the tailnet directly, writing dependencies back to GitHub, and a threat model with a review checklist for agent-written changes.
+
 ## Source layout
 
 - cmd/ticketmapster configures the listener and dependencies.
@@ -88,7 +100,19 @@ With all four OIDC variables unset, the default standalone server binds to 127.0
 Run `task tsidp:install` to build tsidp v0.0.23 under .tools. Go can download the required Go 1.27.5 toolchain automatically. Normal setup stays independent of tsidp.
 
 1. Run `task tsidp:dev` in its own terminal. Follow the printed login URL to enroll ticketmapster-idp in your tailnet. Keep data/tsidp private and persistent. No Funnel is needed.
-2. Visit the issuer URL printed by tsidp. Register a confidential client with the exact TicketMapster HTTPS callback. The [tsidp admin capability](https://github.com/tailscale/tsidp/tree/v0.0.23#setting-an-application-capability-grant) is required for admin access.
+2. Grant yourself the tsidp admin capability, then visit the issuer URL printed by tsidp and register a confidential client with the exact TicketMapster HTTPS callback. Without the grant, tsidp answers `403 access_denied: application capability not granted`. Add a grant like this to your tailnet policy file, using the tsidp node's Tailscale IP or a tag as the destination (see the [tsidp documentation](https://github.com/tailscale/tsidp/tree/v0.0.23#setting-an-application-capability-grant)):
+
+   ```jsonc
+   "grants": [
+     {
+       "src": ["you@example.com"],
+       "dst": ["100.x.y.z"],
+       "app": {
+         "tailscale.com/cap/tsidp": [{ "allow_admin_ui": true }]
+       }
+     }
+   ]
+   ```
 3. In the repository root create a private, Git-ignored .env.auth file (mode 600) or export the four variables below. Replace the example hostnames and credentials.
 4. Run `task dev:auth` in a second terminal. It requires all four settings, builds React and starts Go on 127.0.0.1:18787. Leave SERVE_SOCKET unset. Use the HTTPS Serve URL configured above. Sign in and verify /api/me shows oidc.
 
@@ -100,3 +124,9 @@ OIDC_REDIRECT_URL=https://ticketmapster.example.ts.net:8443/auth/callback
 ```
 
 The issuer and app are separate tailnet endpoints. Use the exact issuer returned by the provider's /.well-known/openid-configuration. Never put the secret in web/ or a VITE_ variable.
+
+### Troubleshooting
+
+- **The app URL does not load.** Serve publishes the app on the port given to `tailscale serve`, 8443 above. Open `https://<machine>.<tailnet>.ts.net:8443/`, not the bare hostname. `tailscale serve status` shows the mapping.
+- **`task dev:auth` exits with `context deadline exceeded` fetching openid-configuration.** The server could not reach the issuer at startup. Check that the tsidp node is online with `tailscale status` or `tailscale ping ticketmapster-idp`. If tsidp's node was logged out, its log in data/tsidp asks you to visit a login URL again. Disabling key expiry for the tsidp node avoids repeats.
+- **The redirect is rejected.** The client's registered redirect URI, OIDC_REDIRECT_URL and the browser origin must match exactly, including the port.
