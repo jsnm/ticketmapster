@@ -772,7 +772,7 @@ function App() {
     return (
       <div className="splash">
         <div className="signin">
-          <img src="/favicon.png" width="40" height="40" alt="" />
+          <img src="/icon.svg" width="40" height="40" alt="" />
           <h1>Sign in to TicketMapster</h1>
           <p className="muted">Plan GitHub issues on a timeline and dependency graph.</p>
           <a className="primary wide" href="/auth/login">
@@ -932,7 +932,7 @@ function Planner({ user }) {
     <div className="app">
       <nav className="sidebar" aria-label="Workspace">
         <div className="brand">
-          <img width="20" height="20" src="/favicon.png" alt="" />
+          <img width="20" height="20" src="/icon.svg" alt="" />
           TicketMapster
         </div>
         <button className="search" onClick={() => open("palette")}>

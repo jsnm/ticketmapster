@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>TicketMapster</title>
+  <style>
+    .cat { fill: #09090c; stroke: #09090c; stroke-width: 5; stroke-linejoin: round }
+    .pupil { fill: #09090c }
+    .eye, .letter { fill: white }
+    .ticket { fill: #0034fc }
+    @media (prefers-color-scheme: dark) {
+      .cat { fill: #171820; stroke: #e4e8f4 }
+      .ticket { fill: #1952ff }
+    }
+  </style>
+
+  <path class="cat" d="M12 68 Q12 54 17 42 L19 18
+    Q20 5 30 11 L47 24 Q64 19 82 24 L99 11
+    Q110 5 111 18 L112 41 Q118 53 117 69 Z"/>
+  <g class="eye">
+    <circle cx="46" cy="48" r="9"/>
+    <circle cx="82" cy="48" r="9"/>
+  </g>
+  <g class="pupil">
+    <circle cx="51" cy="45" r="4.5"/>
+    <circle cx="87" cy="45" r="4.5"/>
+  </g>
+
+  <g transform="rotate(-6 64 89)">
+    <path class="ticket" d="M16 59 H112 Q122 59 122 69 V78
+      A11 11 0 0 0 122 100 V109 Q122 119 112 119
+      H16 Q6 119 6 109 V100 A11 11 0 0 0 6 78
+      V69 Q6 59 16 59 Z"/>
+    <path class="letter" d="M62 66 L76 64 L72 75 H85 L81 85 H68
+      L62 99 Q59 108 76 103 L71 113
+      C53 118 44 111 49 98 L54 85 H45 L49 75 H58 Z"/>
+  </g>
+</svg>
