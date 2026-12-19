@@ -53,12 +53,18 @@ func TestSyncPlan(t *testing.T) {
 	call("a", "PUT", "plan", `{"repo":"x/y","revision":1,"id":"1","local":["2"]}`, 422, "cycle")
 	call("a", "PUT", "plan", plan, 200, "2026-12-01")
 	call("a", "PUT", "plan", plan, 409, "")
-	call("a", "POST", "sync", repo, 200, "2026-12-01")
+	batch := func(id string) string {
+		return `{"repo":"x/y","revision":2,"plans":[{"id":"1","start":"2026-12-03","end":"2026-12-04"},{"id":"` + id + `","start":"2026-12-05","end":"2026-12-06","local":[]}]}`
+	}
+	call("a", "PUT", "plan", batch("7"), 404, "")
+	call("a", "PUT", "plan", batch("2"), 200, `"end":"2026-12-06"`)
+	call("a", "GET", "projects", "", 200, `"start":"2026-12-03"`)
+	call("a", "POST", "sync", repo, 200, "2026-12-03")
 	db.Close()
 	s.db, err = store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.db.Close()
-	call("a", "GET", "projects", "", 200, `"revision":3`)
+	call("a", "GET", "projects", "", 200, `"revision":4`)
 }

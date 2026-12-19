@@ -17,6 +17,7 @@ import (
 	"net/http"
 
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,6 +30,10 @@ type server struct {
 	db       *sql.DB
 	gh       github.Client
 	identity *auth.Auth
+}
+type plan struct {
+	ID, Start, End string
+	Local          []string
 }
 type project struct {
 	Repo     string         `json:"repo"`
@@ -107,6 +112,8 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 		Repo, ID, Start, End string
 		Local                []string
 		Revision             int
+		// Plans applies several date and prerequisite edits atomically.
+		Plans []plan
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&input) != nil || !repoName.MatchString(input.Repo) || strings.Trim(strings.Split(input.Repo, "/")[1], ".") == "" {
 		http.Error(w, "Use owner/repository", 400)
@@ -151,18 +158,21 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Project changed. Reload before editing.", 409)
 			return
 		}
-		found := false
-		for i := range p.Items {
-			t := &p.Items[i]
-			if t.ID == input.ID {
-				t.Start, t.End, t.Local = input.Start, input.End, input.Local
-				found = true
-				break
-			}
+		plans := input.Plans
+		if len(plans) == 0 {
+			plans = []plan{{input.ID, input.Start, input.End, input.Local}}
 		}
-		if !found {
-			http.NotFound(w, r)
+		if len(plans) > len(p.Items) {
+			http.Error(w, "Too many plans", 400)
 			return
+		}
+		for _, edit := range plans {
+			i := slices.IndexFunc(p.Items, func(t store.Ticket) bool { return t.ID == edit.ID })
+			if i < 0 {
+				http.NotFound(w, r)
+				return
+			}
+			p.Items[i].Start, p.Items[i].End, p.Items[i].Local = edit.Start, edit.End, edit.Local
 		}
 	}
 	if err = store.Validate(p.Items); err != nil {

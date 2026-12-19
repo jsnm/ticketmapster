@@ -61,7 +61,7 @@ The client reads up to 50 pages of 100 entries including PRs, skips PRs and fetc
 - GET /healthz checks SQLite.
 - GET /api/projects lists the current owner's projects with items and revision.
 - POST /api/sync takes {"repo":"owner/repo"} and returns the merged project.
-- PUT /api/plan accepts {"repo":"owner/repo","revision":1,"id":"42","start":"2026-12-16","end":"2026-12-17","local":["31"]}. Supply both dates or two empty strings. A stale revision returns 409.
+- PUT /api/plan accepts {"repo":"owner/repo","revision":1,"id":"42","start":"2026-12-16","end":"2026-12-17","local":["31"]}. Supply both dates or two empty strings. A stale revision returns 409. To change several issues atomically, send {"repo","revision","plans":[{"id","start","end","local"}]} instead of the single-issue fields; auto-schedule uses this.
 
 Writes require Content-Type application/json and X-TicketMapster set to 1. Project IDs are scoped by owner. The store keeps one JSON snapshot per project in data/projects.db using WAL. Use SQLite backup or stop the server before copying the database.
 
