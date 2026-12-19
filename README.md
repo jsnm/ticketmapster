@@ -82,3 +82,21 @@ With all four OIDC variables unset, the default standalone server binds to 127.0
 - internal/github imports issues and dependency edges.
 - internal/store owns SQLite migrations, planning validation and merging.
 - web contains React, Vite and the embedded asset package.
+
+## Local tsidp development
+
+Run `task tsidp:install` to build tsidp v0.0.23 under .tools. Go can download the required Go 1.27.5 toolchain automatically. Normal setup stays independent of tsidp.
+
+1. Run `task tsidp:dev` in its own terminal. Follow the printed login URL to enroll ticketmapster-idp in your tailnet. Keep data/tsidp private and persistent. No Funnel is needed.
+2. Visit the issuer URL printed by tsidp. Register a confidential client with the exact TicketMapster HTTPS callback. The [tsidp admin capability](https://github.com/tailscale/tsidp/tree/v0.0.23#setting-an-application-capability-grant) is required for admin access.
+3. In the repository root create a private, Git-ignored .env.auth file (mode 600) or export the four variables below. Replace the example hostnames and credentials.
+4. Run `task dev:auth` in a second terminal. It requires all four settings, builds React and starts Go on 127.0.0.1:18787. Leave SERVE_SOCKET unset. Use the HTTPS Serve URL configured above. Sign in and verify /api/me shows oidc.
+
+```dotenv
+OIDC_ISSUER=https://ticketmapster-idp.example.ts.net
+OIDC_CLIENT_ID=replace-me
+OIDC_CLIENT_SECRET=replace-me
+OIDC_REDIRECT_URL=https://ticketmapster.example.ts.net:8443/auth/callback
+```
+
+The issuer and app are separate tailnet endpoints. Use the exact issuer returned by the provider's /.well-known/openid-configuration. Never put the secret in web/ or a VITE_ variable.

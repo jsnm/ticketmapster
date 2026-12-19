@@ -79,3 +79,36 @@ tasks:
     cmds:
       - rm -f ./ticketmapster
       - rm -rf ./web/dist
+
+  tsidp:install:
+    desc: Install the pinned tsidp binary in .tools
+    env:
+      GOBIN: '{{.ROOT_DIR}}/.tools'
+    status:
+      - test -x .tools/tsidp
+      - go version -m .tools/tsidp | grep -F 'github.com/tailscale/tsidp' | grep -F 'v0.0.23'
+    cmds:
+      - mkdir -p .tools
+      - go install github.com/tailscale/tsidp@v0.0.23
+
+  tsidp:dev:
+    desc: Run a local tsidp node with persistent private state
+    deps: [tsidp:install]
+    env:
+      TAILSCALE_USE_WIP_CODE: '1'
+    cmds:
+      - mkdir -p -m 700 data/tsidp
+      - chmod 700 data/tsidp
+      - exec .tools/tsidp -dir ./data/tsidp -hostname ticketmapster-idp
+
+  dev:auth:
+    desc: Start TicketMapster with required OIDC settings behind Tailscale Serve
+    dotenv: ['.env.auth']
+    env:
+      TAILSCALE_SERVE: '1'
+    preconditions:
+      - sh: test -n "$OIDC_ISSUER" && test -n "$OIDC_CLIENT_ID" && test -n "$OIDC_CLIENT_SECRET" && test -n "$OIDC_REDIRECT_URL"
+        msg: Configure all four OIDC variables in .env.auth or your environment first.
+    cmds:
+      - task: web:build
+      - go run ./cmd/ticketmapster
