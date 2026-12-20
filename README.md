@@ -1,14 +1,20 @@
 # TicketMapster
 
-Plan GitHub issues on a Gantt chart or dependency graph. One Go process embeds React and stores each user's projects in SQLite. Public repository imports are read-only.
+TicketMapster shows which GitHub issues you can start now and which are waiting on other work. A Go service imports issues and their blockers from the GitHub REST API. You can explore the dependency graph, add prerequisites and schedule work on a Gantt chart. Your edits stay in SQLite and never change the GitHub repository.
 
-TicketMapster imports a repository's issues and their native GitHub blocked-by relationships, then lets you add dates and local prerequisites to see what can start, what is waiting and what the critical chains are. It can run as a local tool, behind Tailscale Serve with tailnet identity, or with OIDC sign-in through [tsidp](https://github.com/tailscale/tsidp).
+**Try it on TicketMapster itself.** [Run the app locally](#development-with-task), choose **Import repository** and enter `jsnm/ticketmapster`. Pick a blocked issue from the [project roadmap](https://github.com/jsnm/ticketmapster/issues), follow its dependencies, then save a start and end date and click **Refresh**. The dates stay in your plan even as GitHub issues change.
+
+## How the GitHub integration works
+
+The [Go client](internal/github/client.go) pages through a public repository’s issues, skips pull requests and fetches blocker lists for issues that may have dependencies. The server merges those changes with your local dates and prerequisites. If a GitHub request fails or the combined dependencies form a cycle, the previous plan stays intact.
+
+[`TestSyncPlan`](internal/server/server_test.go) uses a local HTTP server to simulate GitHub. It puts two dependent issues on separate pages and mixes in a pull request, so you can trace the import without a GitHub account.
 
 ## How this was built
 
-This project was written mostly by an AI coding agent (Claude Code), with me setting the scope, design constraints and acceptance criteria, and running it against a real tailnet and tsidp. I treat the generated code like any unreviewed contribution: it has tests, a race-detector run and lint, and its known weaknesses are tracked as [issues](https://github.com/jsnm/ticketmapster/issues) that form a production-hardening plan, linked with GitHub blocked-by relationships so TicketMapster can plan its own work.
+I set the scope, design constraints and acceptance criteria. Claude Code wrote most of the implementation. I tested sign-in on a real tailnet with [tsidp](https://github.com/tailscale/tsidp) as the OpenID Connect provider. The [authentication code](internal/auth/auth.go) also supports identity headers from Tailscale Serve.
 
-Try it on this repository: import `jsnm/ticketmapster`.
+I use the [project issues](https://github.com/jsnm/ticketmapster/issues) to track known limitations and the work needed before production use. Run `task check` for tests and lint, and `task race` for Go’s race detector.
 
 ## Development with Task
 
@@ -52,18 +58,38 @@ Open http://127.0.0.1:8787. The authentication dependencies use Go 1.26. Build t
 
 ## Planning
 
-Choose Import issues and enter owner/repository. Repeat to refresh. GitHub supplies issue title, state and native blockers. Edit local prerequisites and inclusive dates by clicking an issue. Open external blockers appear in the editor and affect status. Only same-repository edges are drawn. Demo edits last until reload. The earlier browser-only prototype's localStorage remains separate.
+Choose **Import repository** and enter `owner/repository`. Click **Refresh** to sync again. GitHub supplies issue title, state and native blockers. Edit local prerequisites and inclusive dates by clicking an issue. Open external blockers appear in the editor and affect status. Only same-repository edges are drawn. Demo edits last until reload. The earlier browser-only prototype's localStorage remains separate.
 
 The client reads up to 50 pages of 100 entries including PRs, skips PRs and fetches blocker lists where needed. Anonymous GitHub rate limits apply. Errors or cycles abort the refresh. Previously imported tickets missing from a refresh are retained. Local dates and edges survive sync. There is no GitHub writeback.
 
 ## API
 
-- GET /healthz checks SQLite.
-- GET /api/projects lists the current owner's projects with items and revision.
-- POST /api/sync takes {"repo":"owner/repo"} and returns the merged project.
-- PUT /api/plan accepts {"repo":"owner/repo","revision":1,"id":"42","start":"2026-12-16","end":"2026-12-17","local":["31"]}. Supply both dates or two empty strings. A stale revision returns 409. To change several issues atomically, send {"repo","revision","plans":[{"id","start","end","local"}]} instead of the single-issue fields; auto-schedule uses this.
+- `GET /healthz` checks SQLite.
+- `GET /api/projects` lists the current owner's projects with items and revision.
+- `GET /api/issue?repo=owner/repo&id=42` returns a description and up to 100 comments for an imported issue. Details are cached for up to five minutes.
+- `POST /api/sync` takes `{"repo":"owner/repo"}` and returns the merged project.
+- `PUT /api/plan` saves one edit or an atomic batch. A stale revision returns 409.
 
-Writes require Content-Type application/json and X-TicketMapster set to 1. Project IDs are scoped by owner. The store keeps one JSON snapshot per project in data/projects.db using WAL. Use SQLite backup or stop the server before copying the database.
+A single edit replaces the dates and local prerequisites. Supply both dates or two empty strings. Priority is optional. Omit it to preserve the current value, use 0 to clear it, or choose 1 (urgent) through 4 (low).
+
+```json
+{"repo":"owner/repo","revision":1,"id":"42","start":"2026-12-16","end":"2026-12-17","local":["31"]}
+```
+
+Auto-schedule sends a nonempty batch with one edit per issue.
+
+```json
+{
+  "repo": "owner/repo",
+  "revision": 2,
+  "plans": [
+    {"id":"31","start":"2026-12-14","end":"2026-12-15","local":[]},
+    {"id":"42","start":"2026-12-16","end":"2026-12-17","local":["31"]}
+  ]
+}
+```
+
+For both write endpoints, use lowercase `owner/repo` names and send one JSON object of at most 128 KiB with `Content-Type: application/json` and `X-TicketMapster: 1`. Project IDs are scoped by owner. The store keeps one JSON snapshot per project in data/projects.db using WAL. Use SQLite backup or stop the server before copying the database.
 
 ## Sign in with tsidp
 
@@ -89,15 +115,18 @@ With all four OIDC variables unset, the default standalone server binds to 127.0
 
 ## Roadmap
 
-Planned work is tracked in [GitHub issues](https://github.com/jsnm/ticketmapster/issues). Highlights include authenticated and rate-limit-aware GitHub sync, structured logging and metrics, graceful shutdown, CI with vulnerability scanning, an embedded tsnet mode that takes identity from the tailnet directly, writing dependencies back to GitHub, and a threat model with a review checklist for agent-written changes.
+Planned work is tracked in [GitHub issues](https://github.com/jsnm/ticketmapster/issues). Highlights include authenticated and rate-limit-aware GitHub sync, structured logging and metrics, CI with vulnerability scanning, an embedded tsnet mode that takes identity from the tailnet directly, writing dependencies back to GitHub, and a threat model with a review checklist for agent-written changes.
 
 ## Source layout
 
-- cmd/ticketmapster configures the listener and dependencies.
+See the [Go review checklist](docs/go-review.md) for a walkthrough of a plan edit and the invariants covered by tests.
+
+- cmd/ticketmapster configures the listener and dependencies. On SIGINT or SIGTERM it gives active requests up to ten seconds to finish.
 - internal/auth handles OIDC, session cookies and request identity.
 - internal/server serves React and the planning API.
 - internal/github imports issues and dependency edges.
-- internal/store owns SQLite migrations, planning validation and merging.
+- internal/plan merges issues, applies edits and validates the dependency graph.
+- internal/store owns SQLite migrations and owner-scoped project transactions.
 - web contains React, Vite and the embedded asset package.
 
 ## Local tsidp development
