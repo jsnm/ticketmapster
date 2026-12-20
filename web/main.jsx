@@ -294,7 +294,67 @@ function Timeline({ items, edit, plan, clashes, over, capacity }) {
 
 const COL = 264, NODE_W = 220, NODE_H = 64, GAP = 84, PAD = 32;
 
+// Issues with no blockers and nothing waiting on them sit in a tray so the
+// graph only shows dependency chains.
 function Graph({ items, edit, clashes }) {
+  const [showLoose, setShowLoose] = useState(() => localStorage.getItem("tm:showIndependent") === "1");
+  const toggle = () =>
+    setShowLoose((on) => {
+      localStorage.setItem("tm:showIndependent", on ? "0" : "1");
+      return !on;
+    });
+  const ids = new Set(items.map((t) => t.id));
+  const linked = new Set();
+  for (const t of items)
+    for (const d of t.deps)
+      if (ids.has(d)) {
+        linked.add(t.id);
+        linked.add(d);
+      }
+  const chained = items.filter((t) => linked.has(t.id));
+  const loose = items.filter((t) => !linked.has(t.id));
+  // Count separate chains with union-find.
+  const parent = new Map(chained.map((t) => [t.id, t.id]));
+  const root = (id) => (parent.get(id) === id ? id : root(parent.get(id)));
+  for (const t of chained) for (const d of t.deps) if (parent.has(d)) parent.set(root(t.id), root(d));
+  const chains = new Set(chained.map((t) => root(t.id))).size;
+  return (
+    <div className="graph-view">
+      <div className="graph-bar">
+        <span>
+          {chained.length} issue{chained.length === 1 ? "" : "s"} in {chains} chain{chains === 1 ? "" : "s"}
+        </span>
+        {loose.length > 0 && (
+          <button className="ghost-button" aria-expanded={showLoose} onClick={toggle}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className={showLoose ? "chev open" : "chev"}>
+              <path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            {loose.length} independent
+          </button>
+        )}
+      </div>
+      {showLoose && loose.length > 0 && (
+        <div className="graph-tray">
+          {loose.map((t) => (
+            <button key={t.id} data-nav data-id={t.id} className="chip" onClick={() => edit(t)} title={t.title}>
+              <PriorityIcon priority={t.priority} />
+              <StatusIcon status={state(t, items)} />
+              <span className="id">#{t.id}</span>
+              <span className="title">{t.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {chained.length ? (
+        <DependencyGraph items={chained} all={items} edit={edit} clashes={clashes} />
+      ) : (
+        <Empty title="No dependencies yet">Add blockers to an issue to see chains here.</Empty>
+      )}
+    </div>
+  );
+}
+
+function DependencyGraph({ items, all, edit, clashes }) {
   const [hover, setHover] = useState(null);
   let columns;
   try {
@@ -347,7 +407,7 @@ function Graph({ items, edit, clashes }) {
           ))}
         </svg>
         {items.map((t) => {
-          const s = state(t, items);
+          const s = state(t, all);
           return (
             <button
               key={t.id}

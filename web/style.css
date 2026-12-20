@@ -850,6 +850,69 @@ kbd + kbd {
 }
 
 /* Graph */
+.graph-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.graph-view > .graph,
+.graph-view > .empty {
+  flex: 1;
+  min-height: 0;
+}
+.graph-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  flex: none;
+}
+.graph-bar .ghost-button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.chev {
+  transition: transform 0.12s;
+}
+.chev.open {
+  transform: rotate(90deg);
+}
+.graph-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 30vh;
+  overflow: auto;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--hover-soft);
+  flex: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 300px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--raised);
+  font-size: 12px;
+}
+.chip:hover {
+  border-color: var(--border-strong);
+}
+.chip:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
 .graph {
   overflow: auto;
   background: var(--bg) radial-gradient(var(--border) 1px, transparent 1.2px) 0 0 / 20px 20px;
