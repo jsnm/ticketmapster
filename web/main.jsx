@@ -296,7 +296,7 @@ const COL = 264, NODE_W = 220, NODE_H = 64, GAP = 84, PAD = 32;
 
 // Issues with no blockers and nothing waiting on them sit in a tray so the
 // graph only shows dependency chains.
-function Graph({ items, edit, clashes }) {
+function Graph({ items, edit, clashes, repo }) {
   const [showLoose, setShowLoose] = useState(() => localStorage.getItem("tm:showIndependent") === "1");
   const toggle = () =>
     setShowLoose((on) => {
@@ -346,7 +346,7 @@ function Graph({ items, edit, clashes }) {
         </div>
       )}
       {chained.length ? (
-        <DependencyGraph items={chained} all={items} edit={edit} clashes={clashes} />
+        <DependencyGraph items={chained} all={items} edit={edit} clashes={clashes} repo={repo} />
       ) : (
         <Empty title="No dependencies yet">Add blockers to an issue to see chains here.</Empty>
       )}
@@ -354,9 +354,12 @@ function Graph({ items, edit, clashes }) {
   );
 }
 
-function DependencyGraph({ items, all, edit, clashes }) {
+function DependencyGraph({ items, all, edit, clashes, repo }) {
   const [hover, setHover] = useState(null);
-  const [folded, setFolded] = useState(() => new Set());
+  // Collapsed chains are remembered per project, keyed by their member issues.
+  const storeKey = "tm:folded:" + repo;
+  const [folded, setFolded] = useState(() => new Set(JSON.parse(localStorage.getItem(storeKey) || "[]")));
+  useEffect(() => setFolded(new Set(JSON.parse(localStorage.getItem(storeKey) || "[]"))), [storeKey]);
   // Split into connected chains, largest first, each laid out in its own band.
   const byId = new Map(items.map((t) => [t.id, t]));
   const parent = new Map(items.map((t) => [t.id, t.id]));
@@ -406,6 +409,7 @@ function DependencyGraph({ items, all, edit, clashes }) {
     setFolded((old) => {
       const next = new Set(old);
       next.has(key) ? next.delete(key) : next.add(key);
+      localStorage.setItem(storeKey, JSON.stringify([...next]));
       return next;
     });
   const near = new Set(
@@ -1276,6 +1280,7 @@ function Planner({ user }) {
               clashes={clashes}
               over={over}
               capacity={capacity}
+              repo={repo}
             />
           ) : (
             <Empty title="Everything is closed">Press H to show closed issues.</Empty>
