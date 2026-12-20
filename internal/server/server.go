@@ -3,7 +3,7 @@ package server
 import (
 	"github.com/jsnm/ticketmapster/internal/auth"
 	"github.com/jsnm/ticketmapster/internal/github"
-	"github.com/jsnm/ticketmapster/internal/store"
+	"github.com/jsnm/ticketmapster/internal/plan"
 	"github.com/jsnm/ticketmapster/web"
 
 	"context"
@@ -76,16 +76,16 @@ func (c *detailCache) put(key string, d github.Detail) {
 	c.m[key] = cached{d, now.Add(detailTTL)}
 }
 
-type plan struct {
+type edit struct {
 	ID, Start, End string
 	Local          []string
 	// Priority is left unchanged when omitted.
 	Priority *int
 }
 type project struct {
-	Repo     string         `json:"repo"`
-	Revision int            `json:"revision"`
-	Items    []store.Ticket `json:"items"`
+	Repo     string        `json:"repo"`
+	Revision int           `json:"revision"`
+	Items    []plan.Ticket `json:"items"`
 }
 
 var repoName = regexp.MustCompile(`^[a-z0-9-]+/[a-z0-9_.-]+$`)
@@ -165,13 +165,13 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 		Priority             *int
 		Revision             int
 		// Plans applies several date and prerequisite edits atomically.
-		Plans []plan
+		Plans []edit
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&input) != nil || !repoName.MatchString(input.Repo) || strings.Trim(strings.Split(input.Repo, "/")[1], ".") == "" {
 		http.Error(w, "Use owner/repository", 400)
 		return
 	}
-	var fresh []store.Ticket
+	var fresh []plan.Ticket
 	if sync {
 		c, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
@@ -204,7 +204,7 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sync {
-		p.Items = store.Merge(p.Items, fresh)
+		p.Items = plan.Merge(p.Items, fresh)
 	} else {
 		if input.Revision != p.Revision {
 			http.Error(w, "Project changed. Reload before editing.", 409)
@@ -212,14 +212,14 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		plans := input.Plans
 		if len(plans) == 0 {
-			plans = []plan{{input.ID, input.Start, input.End, input.Local, input.Priority}}
+			plans = []edit{{input.ID, input.Start, input.End, input.Local, input.Priority}}
 		}
 		if len(plans) > len(p.Items) {
 			http.Error(w, "Too many plans", 400)
 			return
 		}
 		for _, edit := range plans {
-			i := slices.IndexFunc(p.Items, func(t store.Ticket) bool { return t.ID == edit.ID })
+			i := slices.IndexFunc(p.Items, func(t plan.Ticket) bool { return t.ID == edit.ID })
 			if i < 0 {
 				http.NotFound(w, r)
 				return
@@ -230,7 +230,7 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err = store.Validate(p.Items); err != nil {
+	if err = plan.Validate(p.Items); err != nil {
 		http.Error(w, err.Error(), 422)
 		return
 	}
@@ -270,12 +270,12 @@ func (s server) issue(w http.ResponseWriter, r *http.Request, owner string) {
 		fail(w, err)
 		return
 	}
-	var items []store.Ticket
+	var items []plan.Ticket
 	if err = json.Unmarshal(raw, &items); err != nil {
 		fail(w, err)
 		return
 	}
-	if !slices.ContainsFunc(items, func(t store.Ticket) bool { return t.ID == id }) {
+	if !slices.ContainsFunc(items, func(t plan.Ticket) bool { return t.ID == id }) {
 		http.NotFound(w, r)
 		return
 	}

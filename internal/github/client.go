@@ -1,7 +1,7 @@
 package github
 
 import (
-	"github.com/jsnm/ticketmapster/internal/store"
+	"github.com/jsnm/ticketmapster/internal/plan"
 
 	"context"
 	"encoding/json"
@@ -61,19 +61,19 @@ func (g Client) list(ctx context.Context, path string) ([]issue, error) {
 	return nil, fmt.Errorf("repository exceeds the 5,000 entry limit")
 }
 
-func (g Client) Fetch(ctx context.Context, repo string) ([]store.Ticket, error) {
+func (g Client) Fetch(ctx context.Context, repo string) ([]plan.Ticket, error) {
 	issues, err := g.list(ctx, repo+"/issues")
 	if err != nil {
 		return nil, err
 	}
-	var result []store.Ticket
+	var result []plan.Ticket
 	seen := map[int]bool{}
 	for _, i := range issues {
 		if i.PR != nil || seen[i.Number] {
 			continue
 		}
 		seen[i.Number] = true
-		t := store.Ticket{ID: strconv.Itoa(i.Number), Title: i.Title, Done: i.State == "closed"}
+		t := plan.Ticket{ID: strconv.Itoa(i.Number), Title: i.Title, Done: i.State == "closed"}
 		if i.Summary == nil || i.Summary.Total > 0 {
 			blockers, err := g.list(ctx, repo+"/issues/"+t.ID+"/dependencies/blocked_by")
 			if err != nil {
