@@ -356,45 +356,94 @@ function Graph({ items, edit, clashes }) {
 
 function DependencyGraph({ items, all, edit, clashes }) {
   const [hover, setHover] = useState(null);
-  let columns;
+  const [folded, setFolded] = useState(() => new Set());
+  // Split into connected chains, largest first, each laid out in its own band.
+  const byId = new Map(items.map((t) => [t.id, t]));
+  const parent = new Map(items.map((t) => [t.id, t.id]));
+  const root = (id) => (parent.get(id) === id ? id : root(parent.get(id)));
+  for (const t of items) for (const d of t.deps) if (parent.has(d)) parent.set(root(t.id), root(d));
+  const groups = new Map();
+  for (const t of items) {
+    const r = root(t.id);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(t);
+  }
+  let chains;
   try {
-    columns = layout(items);
+    chains = [...groups.values()]
+      .map((members) => ({ members, columns: layout(members) }))
+      .sort((a, b) => b.members.length - a.members.length || a.members[0].id.localeCompare(b.members[0].id, undefined, { numeric: true }));
   } catch (e) {
     return <Empty title="The graph can't be drawn">{e.message}</Empty>;
   }
-  const tallest = Math.max(1, ...columns.map((c) => c.length));
-  const height = tallest * GAP + PAD * 2;
-  const width = PAD * 2 + (columns.length - 1) * COL + NODE_W;
+  const HEAD = 34;
   const pos = {};
-  columns.forEach((col, i) =>
-    col.forEach((t, j) => {
-      pos[t.id] = {
-        left: PAD + i * COL,
-        top: (height - col.length * GAP) / 2 + j * GAP + (GAP - NODE_H) / 2,
-      };
-    }),
-  );
+  const bands = [];
+  let y = 0;
+  let width = 0;
+  chains.forEach((chain, n) => {
+    const key = chain.members.map((t) => t.id).sort().join();
+    const lead = [...chain.members].sort((a, b) => (a.priority || 5) - (b.priority || 5))[0];
+    const open = !folded.has(key);
+    const tallest = Math.max(1, ...chain.columns.map((c) => c.length));
+    const body = open ? tallest * GAP + 16 : 0;
+    bands.push({ key, top: y, count: chain.members.length, open, lead, n });
+    if (open)
+      chain.columns.forEach((col, i) =>
+        col.forEach((t, j) => {
+          pos[t.id] = {
+            left: PAD + i * COL,
+            top: y + HEAD + (body - col.length * GAP) / 2 + j * GAP + (GAP - NODE_H) / 2,
+            band: y + HEAD,
+          };
+        }),
+      );
+    width = Math.max(width, PAD * 2 + (chain.columns.length - 1) * COL + NODE_W);
+    y += HEAD + body;
+  });
+  const height = y + PAD;
+  const fold = (key) =>
+    setFolded((old) => {
+      const next = new Set(old);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
   const near = new Set(
-    hover
-      ? [hover, ...items.find((t) => t.id === hover).deps, ...items.filter((t) => t.deps.includes(hover)).map((t) => t.id)]
+    hover && byId.has(hover)
+      ? [hover, ...byId.get(hover).deps, ...items.filter((t) => t.deps.includes(hover)).map((t) => t.id)]
       : [],
   );
   const edges = items.flatMap((t) =>
-    t.deps.map((id) => {
-      const a = pos[id], b = pos[t.id];
-      const x = a.left + NODE_W, y = a.top + NODE_H / 2, X = b.left, Y = b.top + NODE_H / 2;
-      const d =
-        X - x > COL
-          ? "M" + x + " " + y + " h20 V12 H" + (X - 20) + " V" + Y + " H" + X
-          : "M" + x + " " + y + " C" + (x + 40) + " " + y + " " + (X - 40) + " " + Y + " " + X + " " + Y;
-      const hi = hover && (id === hover || t.id === hover);
-      return { key: id + "-" + t.id, d, cls: hover ? (hi ? "edge hi" : "edge dim") : "edge" };
-    }),
+    t.deps
+      .filter((id) => pos[id] && pos[t.id])
+      .map((id) => {
+        const a = pos[id], b = pos[t.id];
+        const x = a.left + NODE_W, y1 = a.top + NODE_H / 2, X = b.left, Y = b.top + NODE_H / 2;
+        const d =
+          X - x > COL
+            ? "M" + x + " " + y1 + " h20 V" + (a.band + 4) + " H" + (X - 20) + " V" + Y + " H" + X
+            : "M" + x + " " + y1 + " C" + (x + 40) + " " + y1 + " " + (X - 40) + " " + Y + " " + X + " " + Y;
+        const hi = hover && (id === hover || t.id === hover);
+        return { key: id + "-" + t.id, d, cls: hover ? (hi ? "edge hi" : "edge dim") : "edge" };
+      }),
   );
   return (
     <div className="graph">
-      <div style={{ width, height, position: "relative" }}>
-        <svg className="graph-edges" width={width} height={height} aria-hidden="true">
+      <div style={{ width: Math.max(width, 480), height, position: "relative" }}>
+        {bands.map((band) => (
+          <div key={band.key} className="band" style={{ top: band.top, height: HEAD }}>
+            <button className="band-head" aria-expanded={band.open} onClick={() => fold(band.key)}>
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className={band.open ? "chev open" : "chev"}>
+                <path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              Chain {band.n + 1}
+              <span className="muted">
+                {band.count} issues · led by #{band.lead.id} {band.lead.title}
+              </span>
+            </button>
+          </div>
+        ))}
+        <svg className="graph-edges" width={Math.max(width, 480)} height={height} aria-hidden="true">
           <defs>
             {["edge", "hi"].map((k) => (
               <marker key={k} id={"arrow-" + k} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -406,33 +455,35 @@ function DependencyGraph({ items, all, edit, clashes }) {
             <path key={e.key} d={e.d} className={e.cls} markerEnd={e.cls === "edge hi" ? "url(#arrow-hi)" : "url(#arrow-edge)"} />
           ))}
         </svg>
-        {items.map((t) => {
-          const s = state(t, all);
-          return (
-            <button
-              key={t.id}
-              data-nav
-              data-id={t.id}
-              className={"node" + (hover && !near.has(t.id) ? " dim" : "") + (hover === t.id ? " active" : "") + (clashes.has(t.id) ? " conflict" : "")}
-              style={pos[t.id]}
-              onClick={() => edit(t)}
-              onMouseEnter={() => setHover(t.id)}
-              onMouseLeave={() => setHover(null)}
-              onFocus={() => setHover(t.id)}
-              onBlur={() => setHover(null)}
-            >
-              <span className="node-meta">
-                <PriorityIcon priority={t.priority} />
-                <StatusIcon status={s} />
-                <span className="id">#{t.id}</span>
-                {t.start && <span className="node-date">{shortDate(num(t.end))}</span>}
-              </span>
-              <span className="node-title" title={t.title}>
-                {t.title}
-              </span>
-            </button>
-          );
-        })}
+        {items
+          .filter((t) => pos[t.id])
+          .map((t) => {
+            const s = state(t, all);
+            return (
+              <button
+                key={t.id}
+                data-nav
+                data-id={t.id}
+                className={"node" + (hover && !near.has(t.id) ? " dim" : "") + (hover === t.id ? " active" : "") + (clashes.has(t.id) ? " conflict" : "")}
+                style={{ left: pos[t.id].left, top: pos[t.id].top }}
+                onClick={() => edit(t)}
+                onMouseEnter={() => setHover(t.id)}
+                onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(t.id)}
+                onBlur={() => setHover(null)}
+              >
+                <span className="node-meta">
+                  <PriorityIcon priority={t.priority} />
+                  <StatusIcon status={s} />
+                  <span className="id">#{t.id}</span>
+                  {t.start && <span className="node-date">{shortDate(num(t.end))}</span>}
+                </span>
+                <span className="node-title" title={t.title}>
+                  {t.title}
+                </span>
+              </button>
+            );
+          })}
       </div>
     </div>
   );

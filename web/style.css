@@ -860,6 +860,41 @@ kbd + kbd {
   flex: 1;
   min-height: 0;
 }
+.band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  pointer-events: none;
+}
+.band:first-child {
+  border-top: 0;
+}
+.band-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.band-head .muted {
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.band-head:hover {
+  background: var(--hover);
+}
 .graph-bar {
   display: flex;
   align-items: center;
