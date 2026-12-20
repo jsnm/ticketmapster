@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
+import DOMPurify from "dompurify";
 import { today, iso, num, layout, example, schedule, conflicts, overloaded, PRIORITIES } from "./model";
 import "./style.css";
 
@@ -588,6 +589,83 @@ function Palette({ commands, close }) {
   );
 }
 
+// Renders HTML from GitHub. GitHub already sanitizes rendered Markdown; this
+// sanitizes again, drops inline styles and opens links in a new tab.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") {
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+const Html = ({ html }) => (
+  <div className="markdown" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html || "", { FORBID_ATTR: ["style"] }) }} />
+);
+const longDate = (s) =>
+  s ? new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+
+function IssueBody({ repo, id }) {
+  const [detail, setDetail] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (repo === "Demo") return;
+    let live = true;
+    setDetail(null);
+    setError("");
+    api("issue?repo=" + encodeURIComponent(repo) + "&id=" + encodeURIComponent(id))
+      .then((d) => live && setDetail(d))
+      .catch((e) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+  }, [repo, id]);
+  if (repo === "Demo") return <p className="muted">Sample issues have no description.</p>;
+  if (error) return <p className="error">Couldn't load the description. {error}</p>;
+  if (!detail)
+    return (
+      <div className="skeleton" aria-label="Loading description">
+        <i />
+        <i />
+        <i />
+      </div>
+    );
+  return (
+    <>
+      <p className="byline">
+        {detail.author && <strong>{detail.author}</strong>} opened this {longDate(detail.created) && "on " + longDate(detail.created)}
+        {detail.labels.map((l) => (
+          <span key={l.name} className="label" style={{ "--label": "#" + (/^[0-9a-f]{6}$/i.test(l.color) ? l.color : "888888") }}>
+            {l.name}
+          </span>
+        ))}
+      </p>
+      {detail.html ? <Html html={detail.html} /> : <p className="muted">No description provided.</p>}
+      <h3>
+        Comments <span className="muted">{detail.commentCount}</span>
+      </h3>
+      {detail.comments.length === 0 && <p className="muted">No comments yet.</p>}
+      <ol className="comments">
+        {detail.comments.map((c, i) => (
+          <li key={c.url || i}>
+            <p className="byline">
+              <span className="avatar small">{initials(c.author)}</span>
+              <strong>{c.author}</strong>
+              <a href={c.url} target="_blank" rel="noopener noreferrer" className="muted">
+                {longDate(c.created)}
+              </a>
+            </p>
+            <Html html={c.html} />
+          </li>
+        ))}
+      </ol>
+      {detail.commentCount > detail.comments.length && (
+        <a href={detail.url} target="_blank" rel="noopener noreferrer">
+          See all {detail.commentCount} comments on GitHub ↗
+        </a>
+      )}
+    </>
+  );
+}
+
 function Editor({ ticket, items, save, close, repo }) {
   const [draft, set] = useState(ticket);
   const [error, warn] = useState("");
@@ -632,7 +710,7 @@ function Editor({ ticket, items, save, close, repo }) {
   const remove = (id) => set({ ...draft, deps: draft.deps.filter((d) => d !== id) });
 
   return (
-    <Modal close={close} kind="panel" label={"Issue #" + draft.id}>
+    <Modal close={close} kind="panel wide" label={"Issue #" + draft.id}>
       <form
         ref={form}
         onSubmit={submit}
@@ -655,8 +733,12 @@ function Editor({ ticket, items, save, close, repo }) {
             </svg>
           </button>
         </div>
-        <div className="panel-body">
+        <div className="panel-split">
+        <article className="panel-main">
           <h2>{draft.title}</h2>
+          <IssueBody repo={repo} id={draft.id} />
+        </article>
+        <aside className="panel-side">
           <dl className="props">
             <dt>Status</dt>
             <dd>
@@ -756,6 +838,7 @@ function Editor({ ticket, items, save, close, repo }) {
               )}
             </div>
           )}
+        </aside>
         </div>
         <div className="panel-foot">
           <p role="alert">{error}</p>
