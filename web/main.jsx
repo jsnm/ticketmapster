@@ -113,6 +113,15 @@ function Timeline({ items, edit, plan, clashes, over, capacity }) {
   const width = days.length * DAY;
   const x = (n) => (n - first) * DAY;
   const weekend = (n) => [0, 6].includes(new Date(n * 86400000).getUTCDay());
+  // Earliest start first, then earliest finish and priority; unscheduled last.
+  const rows = [...items].sort(
+    (a, b) =>
+      (a.start ? 0 : 1) - (b.start ? 0 : 1) ||
+      (a.start || "").localeCompare(b.start || "") ||
+      (a.end || "").localeCompare(b.end || "") ||
+      ((a.priority || 5) - (b.priority || 5)) ||
+      a.id.localeCompare(b.id, undefined, { numeric: true }),
+  );
   const months = days
     .filter((n, i) => i === 0 || iso(n).endsWith("-01"))
     .map((n) => ({
@@ -206,7 +215,7 @@ function Timeline({ items, edit, plan, clashes, over, capacity }) {
             ))}
             <b style={{ left: x(now) + DAY / 2 }} />
           </div>
-          {items.map((t) => {
+          {rows.map((t) => {
             const s = state(t, items);
             const live = drag?.id === t.id;
             const start = live ? drag.start : t.start && num(t.start);
