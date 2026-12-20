@@ -22,19 +22,29 @@ const (
 	sessionCookie = "__Host-tm-session"
 )
 
+// Auth authenticates API requests using one configured identity source.
 type Auth struct {
 	db       *sql.DB
 	proxy    bool
 	oauth    oauth2.Config
 	verifier *oidc.IDTokenVerifier
 }
+
 type identityKey struct{}
 
+// Owner returns the owner key inside an authenticated API handler.
 func Owner(r *http.Request) string { return r.Context().Value(identityKey{}).(string) }
-func Proxy() *Auth                 { return &Auth{proxy: true} }
 
+// Proxy trusts identity headers from a private Tailscale Serve listener.
+func Proxy() *Auth { return &Auth{proxy: true} }
+
+// Configure reads OIDC settings, falling back to Serve or local mode only
+// when all four settings are absent.
 func Configure(db *sql.DB, serve bool) (*Auth, error) {
-	issuer, id, secret, redirect := os.Getenv("OIDC_ISSUER"), os.Getenv("OIDC_CLIENT_ID"), os.Getenv("OIDC_CLIENT_SECRET"), os.Getenv("OIDC_REDIRECT_URL")
+	issuer := os.Getenv("OIDC_ISSUER")
+	id := os.Getenv("OIDC_CLIENT_ID")
+	secret := os.Getenv("OIDC_CLIENT_SECRET")
+	redirect := os.Getenv("OIDC_REDIRECT_URL")
 	if issuer == "" && id == "" && secret == "" && redirect == "" {
 		if serve {
 			return Proxy(), nil
@@ -56,6 +66,7 @@ func Configure(db *sql.DB, serve bool) (*Auth, error) {
 	}
 	return discover(db, issuer, id, secret, redirect)
 }
+
 func discover(db *sql.DB, issuer, id, secret, redirect string) (*Auth, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
@@ -63,12 +74,26 @@ func discover(db *sql.DB, issuer, id, secret, redirect string) (*Auth, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Auth{db: db, oauth: oauth2.Config{ClientID: id, ClientSecret: secret, RedirectURL: redirect, Endpoint: provider.Endpoint(), Scopes: []string{oidc.ScopeOpenID, "profile", "email"}}, verifier: provider.Verifier(&oidc.Config{ClientID: id})}, nil
+	return &Auth{
+		db: db,
+		oauth: oauth2.Config{
+			ClientID:     id,
+			ClientSecret: secret,
+			RedirectURL:  redirect,
+			Endpoint:     provider.Endpoint(),
+			Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		},
+		verifier: provider.Verifier(&oidc.Config{ClientID: id}),
+	}, nil
 }
+
 func hash(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
+
 func cookie(w http.ResponseWriter, name, value string, seconds int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: seconds, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
+
+// Register mounts sign-in endpoints and authenticates requests before calling next.
 func (a *Auth) Register(mux *http.ServeMux, next http.Handler) {
 	if a.verifier != nil {
 		mux.HandleFunc("GET /auth/login", a.login)
@@ -114,6 +139,7 @@ func (a *Auth) Register(mux *http.ServeMux, next http.Handler) {
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, owner)))
 	})
 }
+
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	browser, state, nonce, pkce := rand.Text(), rand.Text(), rand.Text(), oauth2.GenerateVerifier()
@@ -193,6 +219,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	cookie(w, sessionCookie, session, 28800)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
+
 func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Header.Get("X-TicketMapster") != "1" {

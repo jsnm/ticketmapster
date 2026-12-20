@@ -1,16 +1,16 @@
 package server
 
 import (
-	"github.com/jsnm/ticketmapster/internal/auth"
-	"github.com/jsnm/ticketmapster/internal/github"
-	"github.com/jsnm/ticketmapster/internal/store"
-
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jsnm/ticketmapster/internal/auth"
+	"github.com/jsnm/ticketmapster/internal/github"
+	"github.com/jsnm/ticketmapster/internal/store"
 )
 
 func TestSyncPlan(t *testing.T) {
@@ -37,7 +37,8 @@ func TestSyncPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := server{db: db, gh: github.New(gh.URL, gh.Client()), identity: auth.Proxy(), details: &detailCache{m: map[string]cached{}}}
+	defer db.Close()
+	s := New(db, github.New(gh.URL, gh.Client()), auth.Proxy())
 	call := func(user, method, path, body string, code int, contains string) {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/"+path, strings.NewReader(body))
@@ -45,7 +46,7 @@ func TestSyncPlan(t *testing.T) {
 		r.Header.Set("X-TicketMapster", "1")
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		s.routes().ServeHTTP(w, r)
+		s.ServeHTTP(w, r)
 		if w.Code != code || !strings.Contains(w.Body.String(), contains) || strings.Contains(w.Body.String(), `"99"`) {
 			t.Fatalf("%d %s", w.Code, w.Body.String())
 		}
@@ -70,6 +71,7 @@ func TestSyncPlan(t *testing.T) {
 	batch := func(id string) string {
 		return `{"repo":"x/y","revision":2,"plans":[{"id":"1","start":"2026-12-03","end":"2026-12-04"},{"id":"` + id + `","start":"2026-12-05","end":"2026-12-06","local":[]}]}`
 	}
+	call("a", "PUT", "plan", batch("1"), 400, "one edit")
 	call("a", "PUT", "plan", batch("7"), 404, "")
 	call("a", "PUT", "plan", batch("2"), 200, `"end":"2026-12-06"`)
 	call("a", "GET", "projects", "", 200, `"start":"2026-12-03"`)
@@ -78,10 +80,38 @@ func TestSyncPlan(t *testing.T) {
 	call("a", "PUT", "plan", `{"repo":"x/y","revision":4,"id":"1","start":"2026-12-03","end":"2026-12-05"}`, 200, `"priority":1`)
 	call("a", "POST", "sync", repo, 200, `"priority":1`)
 	db.Close()
-	s.db, err = store.Open(path)
+	db, err = store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.db.Close()
+	defer db.Close()
+	s = New(db, github.New(gh.URL, gh.Client()), auth.Proxy())
 	call("a", "GET", "projects", "", 200, `"revision":6`)
+}
+
+func TestRejectInvalidWrites(t *testing.T) {
+	s := New(nil, github.Client{}, auth.Proxy())
+	const body = `{"repo":"x/y"}`
+	for _, tt := range []struct {
+		name, body, header string
+		want               int
+	}{
+		{"missing header", body, "", http.StatusForbidden},
+		{"dot path", `{"repo":"x/.."}`, "1", http.StatusBadRequest},
+		{"trailing value", body + body, "1", http.StatusBadRequest},
+		{"oversize", body + strings.Repeat(" ", 128<<10), "1", http.StatusBadRequest},
+		{"mixed edits", `{"repo":"x/y","id":"1","plans":[{"id":"2"}]}`, "1", http.StatusBadRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("PUT", "/api/plan", strings.NewReader(tt.body))
+			r.Header.Set("Tailscale-User-Login", "a")
+			r.Header.Set("X-TicketMapster", tt.header)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, r)
+			if w.Code != tt.want {
+				t.Errorf("status %d, want %d", w.Code, tt.want)
+			}
+		})
+	}
 }
