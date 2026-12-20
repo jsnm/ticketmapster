@@ -1,8 +1,7 @@
+// Package github reads public issues and their blockers from the GitHub REST API.
 package github
 
 import (
-	"github.com/jsnm/ticketmapster/internal/plan"
-
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,12 +9,21 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/jsnm/ticketmapster/internal/plan"
 )
 
+// Client reads from a single GitHub API endpoint.
 type Client struct {
 	base   string
 	client *http.Client
 }
+
+// New returns a client using the given API base URL and HTTP transport.
+func New(base string, c *http.Client) Client {
+	return Client{base: strings.TrimRight(base, "/"), client: c}
+}
+
 type issue struct {
 	Number       int
 	Title, State string
@@ -29,38 +37,24 @@ type issue struct {
 func (g Client) list(ctx context.Context, path string) ([]issue, error) {
 	var result []issue
 	for page := 1; page <= 50; page++ {
-		url := fmt.Sprintf("%s/repos/%s?per_page=100&page=%d", g.base, path, page)
+		query := fmt.Sprintf("%s?per_page=100&page=%d", path, page)
 		if strings.HasSuffix(path, "/issues") {
-			url += "&state=all"
-		}
-		req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", "TicketMapster")
-		req.Header.Set("Accept", "application/vnd.github+json")
-		res, err := g.client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		if res.StatusCode != 200 {
-			res.Body.Close()
-			return nil, fmt.Errorf("GitHub returned %s", res.Status)
+			query += "&state=all"
 		}
 		var batch []issue
-		err = json.NewDecoder(io.LimitReader(res.Body, 32<<20)).Decode(&batch)
-		res.Body.Close()
+		headers, err := g.get(ctx, query, "application/vnd.github+json", 32<<20, &batch)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list %s page %d: %w", path, page, err)
 		}
 		result = append(result, batch...)
-		if !strings.Contains(res.Header.Get("Link"), `rel="next"`) {
+		if !strings.Contains(headers.Get("Link"), `rel="next"`) {
 			return result, nil
 		}
 	}
 	return nil, fmt.Errorf("repository exceeds the 5,000 entry limit")
 }
 
+// Fetch imports issues and open external blockers, skipping pull requests.
 func (g Client) Fetch(ctx context.Context, repo string) ([]plan.Ticket, error) {
 	issues, err := g.list(ctx, repo+"/issues")
 	if err != nil {
@@ -97,93 +91,27 @@ func (g Client) Fetch(ctx context.Context, repo string) ([]plan.Ticket, error) {
 	return result, nil
 }
 
-func New(base string, c *http.Client) Client { return Client{base, c} }
-
-// Label is a GitHub issue label.
-type Label struct {
-	Name  string `json:"name"`
-	Color string `json:"color"`
-}
-
-// Comment is one issue comment with GitHub-rendered, sanitized HTML.
-type Comment struct {
-	Author  string `json:"author"`
-	Created string `json:"created"`
-	HTML    string `json:"html"`
-	URL     string `json:"url"`
-}
-
-// Detail is an issue's description and first page of comments.
-type Detail struct {
-	Title    string    `json:"title"`
-	State    string    `json:"state"`
-	Author   string    `json:"author"`
-	Created  string    `json:"created"`
-	URL      string    `json:"url"`
-	HTML     string    `json:"html"`
-	Labels   []Label   `json:"labels"`
-	Count    int       `json:"commentCount"`
-	Comments []Comment `json:"comments"`
-}
-
-type user struct {
-	Login string
-}
-
-// get decodes one GitHub API response, asking for rendered HTML bodies.
-func (g Client) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", g.base+"/repos/"+path, nil)
+// get decodes one response and returns its headers for pagination.
+func (g Client) get(ctx context.Context, path, accept string, limit int64, out any) (http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.base+"/repos/"+path, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "TicketMapster")
-	req.Header.Set("Accept", "application/vnd.github.html+json")
+	req.Header.Set("Accept", accept)
 	res, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
-	switch {
-	case res.StatusCode == 200:
-		return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out)
-	case (res.StatusCode == 403 || res.StatusCode == 429) && res.Header.Get("X-RateLimit-Remaining") == "0":
-		return fmt.Errorf("GitHub rate limit reached; try again later")
-	default:
-		return fmt.Errorf("GitHub returned %s", res.Status)
-	}
-}
-
-// Detail fetches an issue's rendered description and up to 100 comments.
-func (g Client) Detail(ctx context.Context, repo, number string) (Detail, error) {
-	var raw struct {
-		Title, State string
-		User         user
-		Created      string `json:"created_at"`
-		URL          string `json:"html_url"`
-		HTML         string `json:"body_html"`
-		Labels       []Label
-		Comments     int
-	}
-	if err := g.get(ctx, repo+"/issues/"+number, &raw); err != nil {
-		return Detail{}, err
-	}
-	d := Detail{Title: raw.Title, State: raw.State, Author: raw.User.Login, Created: raw.Created, URL: raw.URL, HTML: raw.HTML, Labels: raw.Labels, Count: raw.Comments, Comments: []Comment{}}
-	if d.Labels == nil {
-		d.Labels = []Label{}
-	}
-	if raw.Comments > 0 {
-		var comments []struct {
-			User    user
-			Created string `json:"created_at"`
-			HTML    string `json:"body_html"`
-			URL     string `json:"html_url"`
-		}
-		if err := g.get(ctx, repo+"/issues/"+number+"/comments?per_page=100", &comments); err != nil {
-			return Detail{}, err
-		}
-		for _, c := range comments {
-			d.Comments = append(d.Comments, Comment{c.User.Login, c.Created, c.HTML, c.URL})
+	switch res.StatusCode {
+	case http.StatusOK:
+		err := json.NewDecoder(io.LimitReader(res.Body, limit)).Decode(out)
+		return res.Header, err
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		if res.Header.Get("X-RateLimit-Remaining") == "0" {
+			return nil, fmt.Errorf("GitHub rate limit reached, try again later")
 		}
 	}
-	return d, nil
+	return nil, fmt.Errorf("GitHub returned %s", res.Status)
 }
