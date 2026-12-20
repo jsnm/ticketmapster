@@ -872,6 +872,7 @@ function Planner({ user }) {
   const { repo, projects } = db;
   const { items, revision } = projects[repo];
   const clashes = useMemo(() => conflicts(items), [items]);
+  const [hideClosed, setHideClosed] = useState(() => localStorage.getItem("tm:hideClosed") === "1");
   const [capacity, setCapacity] = useState(2);
   useEffect(() => {
     setCapacity(Number(localStorage.getItem("tm:capacity:" + repo)) || 2);
@@ -880,7 +881,19 @@ function Planner({ user }) {
     localStorage.setItem("tm:capacity:" + repo, String(n));
     setCapacity(n);
   };
+  const toggleClosed = () =>
+    setHideClosed((on) => {
+      localStorage.setItem("tm:hideClosed", on ? "0" : "1");
+      return !on;
+    });
   const over = useMemo(() => overloaded(items, capacity), [items, capacity]);
+  // Closed issues never block, so hiding them only drops edges to them.
+  const visible = useMemo(() => {
+    if (!hideClosed) return items;
+    const open = new Set(items.filter((t) => !t.done).map((t) => t.id));
+    return items.filter((t) => !t.done).map((t) => ({ ...t, deps: t.deps.filter((d) => open.has(d)) }));
+  }, [items, hideClosed]);
+  const closedCount = items.length - items.filter((t) => !t.done).length;
 
   useEffect(() => {
     api("projects")
@@ -964,6 +977,7 @@ function Planner({ user }) {
       else if (k === "g") switchView("DAG");
       else if (k === "i") open("import");
       else if (k === "s") open("schedule");
+      else if (k === "h") toggleClosed();
       else if (/^[0-4]$/.test(k) && document.activeElement?.dataset.id) {
         const t = items.find((x) => x.id === document.activeElement.dataset.id);
         if (t && (t.priority || 0) !== Number(k)) applyPlans([{ id: t.id, priority: Number(k) }]);
@@ -1004,6 +1018,7 @@ function Planner({ user }) {
     { group: "Views", label: "Dependency graph", key: "G", icon: viewIcon.DAG, run: () => switchView("DAG") },
     { group: "Actions", label: "Auto-schedule…", key: "S", run: () => open("schedule") },
     ...(clashes.size ? [{ group: "Actions", label: "Fix " + clashes.size + " schedule conflict" + (clashes.size === 1 ? "" : "s"), run: () => open("schedule:conflicts") }] : []),
+    { group: "Actions", label: hideClosed ? "Show closed issues" : "Hide closed issues", key: "H", run: toggleClosed },
     { group: "Actions", label: "Import repository…", key: "I", run: () => open("import") },
     ...(repo !== "Demo" ? [{ group: "Actions", label: "Refresh " + repo + " from GitHub", key: "R", run: refresh }] : []),
     ...(user.mode === "oidc" ? [{ group: "Actions", label: "Sign out", run: logout }] : []),
@@ -1093,6 +1108,19 @@ function Planner({ user }) {
               {clashes.size} conflict{clashes.size === 1 ? "" : "s"}
             </button>
           )}
+          <button
+            className="secondary"
+            aria-pressed={hideClosed}
+            onClick={toggleClosed}
+            title={(hideClosed ? "Show" : "Hide") + " closed issues (H)"}
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path d="M1.5 7S3.5 3 7 3s5.5 4 5.5 4-2 4-5.5 4-5.5-4-5.5-4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              <circle cx="7" cy="7" r="1.7" fill="currentColor" />
+              {hideClosed && <path d="M2 12L12 2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
+            </svg>
+            {hideClosed ? closedCount + " closed hidden" : "Hide closed"}
+          </button>
           <button className="secondary" onClick={() => open("schedule")} title="Auto-schedule (S)">
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
                 <rect x="1.75" y="2.75" width="10.5" height="9.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -1120,7 +1148,18 @@ function Planner({ user }) {
           </div>
         )}
         <section className="view">
-          <Chart items={items} edit={open} plan={plan} clashes={clashes} over={over} capacity={capacity} />
+          {visible.length ? (
+            <Chart
+              items={visible}
+              edit={(t) => open(items.find((x) => x.id === t.id))}
+              plan={plan}
+              clashes={clashes}
+              over={over}
+              capacity={capacity}
+            />
+          ) : (
+            <Empty title="Everything is closed">Press H to show closed issues.</Empty>
+          )}
         </section>
         <footer className="hints">
           <span>

@@ -837,6 +837,10 @@ kbd + kbd {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
+.secondary[aria-pressed="true"] {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
 .props select {
   height: 30px;
   padding: 0 8px;
