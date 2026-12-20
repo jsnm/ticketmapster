@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
-import { today, iso, num, layout, example, schedule, conflicts } from "./model";
+import { today, iso, num, layout, example, schedule, conflicts, PRIORITIES } from "./model";
 import "./style.css";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -55,6 +55,37 @@ function StatusIcon({ status, size = 14 }) {
 }
 
 const Kbd = ({ children }) => <kbd>{children}</kbd>;
+
+function PriorityIcon({ priority = 0 }) {
+  const label = PRIORITIES[priority] || PRIORITIES[0];
+  const common = { width: 14, height: 14, viewBox: "0 0 14 14", className: "priority p" + priority, role: "img", "aria-label": label };
+  if (priority === 1)
+    return (
+      <svg {...common}>
+        <title>{label}</title>
+        <rect x="1" y="1" width="12" height="12" rx="3" fill="currentColor" />
+        <path d="M7 3.8v3.9M7 9.6v.6" stroke="var(--panel)" strokeWidth="1.7" strokeLinecap="round" />
+      </svg>
+    );
+  if (!priority)
+    return (
+      <svg {...common}>
+        <title>{label}</title>
+        {[2, 6, 10].map((x) => (
+          <rect key={x} x={x - 0.75} y="6.25" width="2.5" height="1.5" rx="0.75" fill="currentColor" />
+        ))}
+      </svg>
+    );
+  const lit = 5 - priority;
+  return (
+    <svg {...common}>
+      <title>{label}</title>
+      {[0, 1, 2].map((i) => (
+        <rect key={i} x={1.5 + i * 4} y={9 - i * 3} width="3" height={4 + i * 3} rx="1" fill="currentColor" opacity={i < lit ? 1 : 0.3} />
+      ))}
+    </svg>
+  );
+}
 
 function Empty({ title, children }) {
   return (
@@ -183,6 +214,7 @@ function Timeline({ items, edit, plan, clashes }) {
               <button
                 key={t.id}
                 data-nav
+                data-id={t.id}
                 className={"tl-row" + (live ? " live" : "")}
                 onClick={() => {
                   if (moved.current) return (moved.current = false);
@@ -190,6 +222,7 @@ function Timeline({ items, edit, plan, clashes }) {
                 }}
               >
                 <span className="tl-label">
+                  <PriorityIcon priority={t.priority} />
                   <StatusIcon status={s} />
                   <span className="id">#{t.id}</span>
                   <span className="title" title={t.title}>
@@ -308,6 +341,7 @@ function Graph({ items, edit, clashes }) {
             <button
               key={t.id}
               data-nav
+              data-id={t.id}
               className={"node" + (hover && !near.has(t.id) ? " dim" : "") + (hover === t.id ? " active" : "") + (clashes.has(t.id) ? " conflict" : "")}
               style={pos[t.id]}
               onClick={() => edit(t)}
@@ -317,6 +351,7 @@ function Graph({ items, edit, clashes }) {
               onBlur={() => setHover(null)}
             >
               <span className="node-meta">
+                <PriorityIcon priority={t.priority} />
                 <StatusIcon status={s} />
                 <span className="id">#{t.id}</span>
                 {t.start && <span className="node-date">{shortDate(num(t.end))}</span>}
@@ -435,7 +470,10 @@ function Editor({ ticket, items, save, close, repo }) {
   const form = useRef();
   const byId = useMemo(() => new Map(items.map((t) => [t.id, t])), [items]);
   const dirty =
-    draft.start !== ticket.start || draft.end !== ticket.end || draft.deps.join() !== ticket.deps.join();
+    draft.start !== ticket.start ||
+    draft.end !== ticket.end ||
+    (draft.priority || 0) !== (ticket.priority || 0) ||
+    draft.deps.join() !== ticket.deps.join();
   const status = state(ticket, items);
   const fromGitHub = (id) => draft.github?.includes(id);
   const candidates = items
@@ -497,6 +535,19 @@ function Editor({ ticket, items, save, close, repo }) {
             <dt>Status</dt>
             <dd>
               <StatusIcon status={status} /> {status}
+            </dd>
+            <dt>
+              <label htmlFor="priority">Priority</label>
+            </dt>
+            <dd>
+              <PriorityIcon priority={draft.priority || 0} />
+              <select id="priority" value={draft.priority || 0} onChange={(e) => set({ ...draft, priority: Number(e.target.value) })}>
+                {[1, 2, 3, 4, 0].map((p) => (
+                  <option key={p} value={p}>
+                    {PRIORITIES[p]}
+                  </option>
+                ))}
+              </select>
             </dd>
             <dt>
               <label htmlFor="start">Start</label>
@@ -659,6 +710,7 @@ function Scheduler({ items, close, apply, initialMode }) {
               const t = byId.get(c.id);
               return (
                 <li key={c.id}>
+                  <PriorityIcon priority={t.priority} />
                   <StatusIcon status={state(t, items)} />
                   <span className="id">#{c.id}</span>
                   <span className="title">{t.title}</span>
@@ -825,6 +877,7 @@ function Planner({ user }) {
     set((old) => ({ repo: p.repo, projects: { ...old.projects, [p.repo]: p } }));
     open(null);
   }
+  // Each change is {id} plus any of start, end and priority.
   async function applyPlans(changes) {
     if (!changes.length) return;
     const byId = new Map(items.map((t) => [t.id, t]));
@@ -833,7 +886,10 @@ function Planner({ user }) {
       return save({ repo, items: items.map((t) => (next.has(t.id) ? { ...t, ...next.get(t.id) } : t)) });
     }
     try {
-      const plans = changes.map((c) => ({ id: c.id, start: c.start, end: c.end, local: byId.get(c.id).local || [] }));
+      const plans = changes.map((c) => {
+        const t = { ...byId.get(c.id), ...c };
+        return { id: t.id, start: t.start, end: t.end, local: t.local || [], priority: t.priority || 0 };
+      });
       save(await api("plan", { repo, revision, plans }));
     } catch (e) {
       warn("Could not save the schedule. " + e.message);
@@ -879,6 +935,10 @@ function Planner({ user }) {
       else if (k === "g") switchView("DAG");
       else if (k === "i") open("import");
       else if (k === "s") open("schedule");
+      else if (/^[0-4]$/.test(k) && document.activeElement?.dataset.id) {
+        const t = items.find((x) => x.id === document.activeElement.dataset.id);
+        if (t && (t.priority || 0) !== Number(k)) applyPlans([{ id: t.id, priority: Number(k) }]);
+      }
       else if (k === "r") refresh();
       else if (k === "j" || k === "k" || e.key === "ArrowDown" || e.key === "ArrowUp") {
         const els = [...document.querySelectorAll("[data-nav]")];
@@ -1051,6 +1111,9 @@ function Planner({ user }) {
           <span>
             <Kbd>S</Kbd> Schedule
           </span>
+          <span>
+            <Kbd>0</Kbd>–<Kbd>4</Kbd> Priority
+          </span>
           <span className="note">
             {view === "DAG" ? "Arrows point from blocker to blocked. " : "Drag bars to move or resize. "}
             {repo === "Demo" ? "Sample changes last until reload." : "Plans save automatically. GitHub links are read-only."}
@@ -1085,7 +1148,17 @@ function Planner({ user }) {
                 ...draft.deps.filter((id) => !draft.github?.includes(id)),
               ]),
             ];
-            save(await api("plan", { repo, revision, id: draft.id, start: draft.start, end: draft.end, local }));
+            save(
+              await api("plan", {
+                repo,
+                revision,
+                id: draft.id,
+                start: draft.start,
+                end: draft.end,
+                local,
+                priority: draft.priority || 0,
+              }),
+            );
           }}
         />
       )}

@@ -61,6 +61,8 @@ type Ticket struct {
 	GitHub   []string `json:"github"`
 	External []string `json:"external"`
 	Deps     []string `json:"deps"`
+	// Priority is local planning data: 0 none, 1 urgent, 2 high, 3 medium, 4 low.
+	Priority int `json:"priority"`
 }
 
 func Validate(ts []Ticket) error {
@@ -73,6 +75,9 @@ func Validate(ts []Ticket) error {
 			if a != nil || b != nil || t.Start > t.End {
 				return errors.New("invalid date range")
 			}
+		}
+		if t.Priority < 0 || t.Priority > 4 {
+			return errors.New("invalid priority")
 		}
 		t.Deps = append(append([]string{}, t.Local...), t.GitHub...)
 		slices.Sort(t.Deps)
@@ -115,7 +120,7 @@ func Merge(old, fresh []Ticket) []Ticket {
 	}
 	for _, t := range fresh {
 		if i, ok := idx[t.ID]; ok {
-			t.Start, t.End, t.Local = old[i].Start, old[i].End, old[i].Local
+			t.Start, t.End, t.Local, t.Priority = old[i].Start, old[i].End, old[i].Local, old[i].Priority
 			old[i] = t
 		} else {
 			old = append(old, t)

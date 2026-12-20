@@ -59,12 +59,15 @@ func TestSyncPlan(t *testing.T) {
 	call("a", "PUT", "plan", batch("7"), 404, "")
 	call("a", "PUT", "plan", batch("2"), 200, `"end":"2026-12-06"`)
 	call("a", "GET", "projects", "", 200, `"start":"2026-12-03"`)
-	call("a", "POST", "sync", repo, 200, "2026-12-03")
+	call("a", "PUT", "plan", `{"repo":"x/y","revision":3,"id":"1","start":"2026-12-03","end":"2026-12-04","priority":5}`, 422, "priority")
+	call("a", "PUT", "plan", `{"repo":"x/y","revision":3,"id":"1","start":"2026-12-03","end":"2026-12-04","priority":1}`, 200, `"priority":1`)
+	call("a", "PUT", "plan", `{"repo":"x/y","revision":4,"id":"1","start":"2026-12-03","end":"2026-12-05"}`, 200, `"priority":1`)
+	call("a", "POST", "sync", repo, 200, `"priority":1`)
 	db.Close()
 	s.db, err = store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.db.Close()
-	call("a", "GET", "projects", "", 200, `"revision":4`)
+	call("a", "GET", "projects", "", 200, `"revision":6`)
 }

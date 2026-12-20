@@ -823,6 +823,24 @@ kbd + kbd {
   border-color: color-mix(in srgb, var(--danger) 60%, transparent);
 }
 
+.priority {
+  flex: none;
+  color: var(--muted);
+}
+.priority.p1 {
+  color: var(--danger);
+}
+.priority.p0 {
+  color: var(--faint);
+}
+.props select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
 /* Graph */
 .graph {
   overflow: auto;

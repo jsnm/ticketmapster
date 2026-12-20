@@ -24,6 +24,7 @@ export function example() {
     end: iso(start + b),
     deps: deps.map(String),
     done: !!done,
+    priority: [0, 2, 3, 2, 1, 3, 2, 1][i],
   }));
 }
 
@@ -84,6 +85,8 @@ export function conflicts(items) {
       .map((t) => t.id),
   );
 }
+
+export const PRIORITIES = ["No priority", "Urgent", "High", "Medium", "Low"];
 
 /**
  * Proposes dates so every open issue starts after its open blockers finish.

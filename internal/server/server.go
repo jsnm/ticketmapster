@@ -34,6 +34,8 @@ type server struct {
 type plan struct {
 	ID, Start, End string
 	Local          []string
+	// Priority is left unchanged when omitted.
+	Priority *int
 }
 type project struct {
 	Repo     string         `json:"repo"`
@@ -111,6 +113,7 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Repo, ID, Start, End string
 		Local                []string
+		Priority             *int
 		Revision             int
 		// Plans applies several date and prerequisite edits atomically.
 		Plans []plan
@@ -160,7 +163,7 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		plans := input.Plans
 		if len(plans) == 0 {
-			plans = []plan{{input.ID, input.Start, input.End, input.Local}}
+			plans = []plan{{input.ID, input.Start, input.End, input.Local, input.Priority}}
 		}
 		if len(plans) > len(p.Items) {
 			http.Error(w, "Too many plans", 400)
@@ -173,6 +176,9 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			p.Items[i].Start, p.Items[i].End, p.Items[i].Local = edit.Start, edit.End, edit.Local
+			if edit.Priority != nil {
+				p.Items[i].Priority = *edit.Priority
+			}
 		}
 	}
 	if err = store.Validate(p.Items); err != nil {
