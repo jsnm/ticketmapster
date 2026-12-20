@@ -87,34 +87,97 @@ export function conflicts(items) {
 }
 
 export const PRIORITIES = ["No priority", "Urgent", "High", "Medium", "Low"];
+// Urgent first, no priority last.
+const rank = (p) => (p >= 1 && p <= 4 ? p : 5);
 
 /**
- * Proposes dates so every open issue starts after its open blockers finish.
- * mode "unscheduled" only dates issues without dates, "conflicts" also pushes
- * scheduled issues later when a blocker overlaps, and "pack" moves every open
- * issue as early as possible. Durations of scheduled issues are kept. Closed
- * issues never move. Returns [{id, start, end}] for changed issues only.
+ * Proposes dates so open issues start after their open blockers finish and no
+ * working day has more than `capacity` open issues in progress.
+ *
+ * mode "unscheduled" only dates issues without dates, "conflicts" also moves
+ * scheduled issues that start before a blocker finishes, and "pack" replans
+ * every open issue. Scheduled issues that stay put keep using capacity.
+ * Whenever several issues are ready, the highest priority goes first, then
+ * the one that can start earliest, then the one blocking the longest chain.
+ * Durations of scheduled issues are kept and closed issues never move.
+ * Returns [{id, start, end}] for changed issues only.
  */
-export function schedule(items, { mode = "unscheduled", from = today(), days = 2, skipWeekends = true } = {}) {
+export function schedule(
+  items,
+  { mode = "unscheduled", from = today(), days = 2, skipWeekends = true, capacity = Infinity } = {},
+) {
+  layout(items);
+  const skip = skipWeekends;
+  const limit = Math.max(1, capacity);
   const byId = new Map(items.map((t) => [t.id, t]));
+  const open = items.filter((t) => !t.done);
   const dates = new Map(items.map((t) => [t.id, { start: t.start, end: t.end }]));
-  const changes = [];
-  for (const t of layout(items).flat()) {
-    if (t.done) continue;
-    // The first day every open blocker has finished.
-    let after = -Infinity;
+  const load = new Map();
+  const occupy = (a, b, delta) => {
+    for (let n = a; n <= b; n++) if (!(skip && weekend(n))) load.set(n, (load.get(n) || 0) + delta);
+  };
+  const fits = (a, length) => {
+    for (let n = a, left = length; left > 0; n++) {
+      if (skip && weekend(n)) continue;
+      if ((load.get(n) || 0) >= limit) return false;
+      left--;
+    }
+    return true;
+  };
+  if (mode !== "pack") for (const t of open) if (t.start) occupy(num(t.start), num(t.end), 1);
+
+  // Longest chain of open work waiting on each issue, to break ties.
+  const waiting = new Map();
+  const chain = (id) => {
+    if (!waiting.has(id))
+      waiting.set(id, Math.max(0, ...open.filter((t) => t.deps.includes(id)).map((t) => chain(t.id) + 1)));
+    return waiting.get(id);
+  };
+  const after = (t) => {
+    let n = -Infinity;
     for (const d of t.deps) {
       const end = dates.get(d).end;
-      if (!byId.get(d).done && end) after = Math.max(after, num(end) + 1);
+      if (!byId.get(d).done && end) n = Math.max(n, num(end) + 1);
     }
-    let start;
-    if (!t.start || mode === "pack") start = nextWorkday(Math.max(from, after), skipWeekends);
-    else if (mode === "conflicts" && after > num(t.start)) start = nextWorkday(after, skipWeekends);
-    else continue;
-    const length = t.start ? span(num(t.start), num(t.end), skipWeekends) : Math.max(1, days);
-    const next = { start: iso(start), end: iso(finish(start, length, skipWeekends)) };
+    return n;
+  };
+  const earliest = (t) =>
+    nextWorkday(Math.max(t.start && mode === "conflicts" ? num(t.start) : from, after(t)), skip);
+
+  const changes = [];
+  const pending = new Set(open.map((t) => t.id));
+  while (pending.size) {
+    const ready = [...pending].map((id) => byId.get(id)).filter((t) => t.deps.every((d) => !pending.has(d)));
+    ready.sort(
+      (a, b) =>
+        rank(a.priority) - rank(b.priority) ||
+        earliest(a) - earliest(b) ||
+        chain(b.id) - chain(a.id) ||
+        a.id.localeCompare(b.id, undefined, { numeric: true }),
+    );
+    const t = ready[0];
+    pending.delete(t.id);
+    if (t.start && mode === "unscheduled") continue;
+    if (t.start && mode === "conflicts" && after(t) <= num(t.start)) continue;
+    const length = t.start ? span(num(t.start), num(t.end), skip) : Math.max(1, days);
+    if (t.start && mode !== "pack") occupy(num(t.start), num(t.end), -1);
+    let start = earliest(t);
+    while (!fits(start, length)) start = nextWorkday(start + 1, skip);
+    const end = finish(start, length, skip);
+    occupy(start, end, 1);
+    const next = { start: iso(start), end: iso(end) };
     dates.set(t.id, next);
     if (next.start !== t.start || next.end !== t.end) changes.push({ id: t.id, ...next });
   }
   return changes;
+}
+
+// Working days where more open issues are in progress than the capacity.
+export function overloaded(items, capacity, skipWeekends = true) {
+  const load = new Map();
+  for (const t of items)
+    if (!t.done && t.start)
+      for (let n = num(t.start); n <= num(t.end); n++)
+        if (!(skipWeekends && weekend(n))) load.set(n, (load.get(n) || 0) + 1);
+  return new Map([...load].filter(([, count]) => count > capacity));
 }

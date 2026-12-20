@@ -833,6 +833,10 @@ kbd + kbd {
 .priority.p0 {
   color: var(--faint);
 }
+.tl-days .over {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
 .props select {
   height: 30px;
   padding: 0 8px;

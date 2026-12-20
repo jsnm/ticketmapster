@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
-import { today, iso, num, layout, example, schedule, conflicts, PRIORITIES } from "./model";
+import { today, iso, num, layout, example, schedule, conflicts, overloaded, PRIORITIES } from "./model";
 import "./style.css";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -101,7 +101,7 @@ function Empty({ title, children }) {
 const DAY = 28;
 const LABEL = 340;
 
-function Timeline({ items, edit, plan, clashes }) {
+function Timeline({ items, edit, plan, clashes, over, capacity }) {
   const ref = useRef();
   const [drag, setDrag] = useState(null);
   const moved = useRef(false);
@@ -188,8 +188,10 @@ function Timeline({ items, edit, plan, clashes }) {
                   className={
                     (n === now ? "today " : "") +
                     (weekend(n) ? "weekend " : "") +
-                    (drag && n >= drag.start && n <= drag.end ? "picked" : "")
+                    (drag && n >= drag.start && n <= drag.end ? "picked " : "") +
+                    (over.has(n) ? "over" : "")
                   }
+                  title={over.has(n) ? over.get(n) + " issues in progress, capacity " + capacity : undefined}
                 >
                   {Number(iso(n).slice(-2))}
                 </span>
@@ -645,8 +647,9 @@ function Editor({ ticket, items, save, close, repo }) {
   );
 }
 
-function Scheduler({ items, close, apply, initialMode }) {
+function Scheduler({ items, close, apply, initialMode, capacity: saved, remember }) {
   const [mode, setMode] = useState(initialMode);
+  const [capacity, setCapacity] = useState(saved);
   const [from, setFrom] = useState(iso(today()));
   const [days, setDays] = useState(2);
   const [skip, setSkip] = useState(true);
@@ -656,7 +659,13 @@ function Scheduler({ items, close, apply, initialMode }) {
   let error = "";
   try {
     if (!from) throw Error("Choose a start date.");
-    changes = schedule(items, { mode, from: num(from), days: Math.max(1, Math.min(60, Number(days) || 1)), skipWeekends: skip });
+    changes = schedule(items, {
+      mode,
+      from: num(from),
+      days: Math.max(1, Math.min(60, Number(days) || 1)),
+      skipWeekends: skip,
+      capacity: Math.max(1, Math.min(50, Number(capacity) || 1)),
+    });
   } catch (e) {
     error = e.message;
   }
@@ -664,11 +673,12 @@ function Scheduler({ items, close, apply, initialMode }) {
   const modes = [
     ["unscheduled", "Unscheduled only", "Date issues that have no dates. Scheduled issues stay put."],
     ["conflicts", "Fix conflicts", "Also push issues that start before a blocker finishes."],
-    ["pack", "Pack everything", "Move every open issue as early as its blockers allow."],
+    ["pack", "Replan everything", "Reschedule every open issue by priority and capacity."],
   ];
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
+    remember(Math.max(1, Math.min(50, Number(capacity) || 1)));
     await apply(changes);
     setBusy(false);
   }
@@ -676,7 +686,10 @@ function Scheduler({ items, close, apply, initialMode }) {
     <Modal close={close} kind="center wide" label="Auto-schedule">
       <form onSubmit={submit} className="scheduler">
         <h2>Auto-schedule</h2>
-        <p className="muted">Issues start the working day after their open blockers finish. Closed issues never move.</p>
+        <p className="muted">
+          Issues start after their open blockers finish, highest priority first, with no more than the set number in
+          progress at once. Closed issues never move.
+        </p>
         <div className="modes" role="radiogroup" aria-label="What to schedule">
           {modes.map(([key, label, about]) => (
             <label key={key} className={mode === key ? "on" : ""}>
@@ -690,6 +703,13 @@ function Scheduler({ items, close, apply, initialMode }) {
           <label>
             Start no earlier than
             <input type="date" value={from} required onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label>
+            In progress at once
+            <span className="suffix">
+              <input type="number" min="1" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} />
+              issues
+            </span>
           </label>
           <label>
             Length of new work
@@ -852,6 +872,15 @@ function Planner({ user }) {
   const { repo, projects } = db;
   const { items, revision } = projects[repo];
   const clashes = useMemo(() => conflicts(items), [items]);
+  const [capacity, setCapacity] = useState(2);
+  useEffect(() => {
+    setCapacity(Number(localStorage.getItem("tm:capacity:" + repo)) || 2);
+  }, [repo]);
+  const rememberCapacity = (n) => {
+    localStorage.setItem("tm:capacity:" + repo, String(n));
+    setCapacity(n);
+  };
+  const over = useMemo(() => overloaded(items, capacity), [items, capacity]);
 
   useEffect(() => {
     api("projects")
@@ -1091,7 +1120,7 @@ function Planner({ user }) {
           </div>
         )}
         <section className="view">
-          <Chart items={items} edit={open} plan={plan} clashes={clashes} />
+          <Chart items={items} edit={open} plan={plan} clashes={clashes} over={over} capacity={capacity} />
         </section>
         <footer className="hints">
           <span>
@@ -1128,6 +1157,8 @@ function Planner({ user }) {
           initialMode={modal === "schedule:conflicts" ? "conflicts" : clashes.size ? "conflicts" : "unscheduled"}
           close={() => open(null)}
           apply={applyPlans}
+          capacity={capacity}
+          remember={rememberCapacity}
         />
       )}
       {modal === "import" && (

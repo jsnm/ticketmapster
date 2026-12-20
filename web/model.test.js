@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { layout, example, schedule, conflicts, num } from "./model.js";
+import { layout, example, schedule, conflicts, overloaded, num } from "./model.js";
 test("longest path wins even in reverse order", () => {
   assert.equal(layout(example().reverse()).at(-1)[0].id, "8");
 });
@@ -53,4 +53,38 @@ test("closed blockers and closed issues do not move anything", () => {
   const items = [issue("1", [], "2026-12-20", "2026-12-25", true), issue("2", ["1"])];
   assert.deepEqual(schedule(items, { from: monday, days: 1, skipWeekends: false }), [{ id: "2", start: "2026-12-14", end: "2026-12-14" }]);
   assert.equal(conflicts(items).size, 0);
+});
+
+test("capacity limits how much runs at once", () => {
+  const items = [issue("1"), issue("2"), issue("3")];
+  assert.deepEqual(schedule(items, { from: monday, days: 2, skipWeekends: false, capacity: 2 }), [
+    { id: "1", start: "2026-12-14", end: "2026-12-15" },
+    { id: "2", start: "2026-12-14", end: "2026-12-15" },
+    { id: "3", start: "2026-12-16", end: "2026-12-17" },
+  ]);
+});
+
+test("higher priority starts first", () => {
+  const items = [{ ...issue("1"), priority: 4 }, { ...issue("2"), priority: 0 }, { ...issue("3"), priority: 1 }];
+  assert.deepEqual(
+    schedule(items, { from: monday, days: 1, skipWeekends: false, capacity: 1 }).map((c) => c.id + "@" + c.start),
+    ["3@2026-12-14", "1@2026-12-15", "2@2026-12-16"],
+  );
+});
+
+test("issues that stay put keep their capacity", () => {
+  const items = [issue("1", [], "2026-12-14", "2026-12-15"), issue("2")];
+  assert.deepEqual(schedule(items, { from: monday, days: 1, skipWeekends: false, capacity: 1 }), [
+    { id: "2", start: "2026-12-16", end: "2026-12-16" },
+  ]);
+});
+
+test("without priority, issues blocking longer chains go first", () => {
+  const items = [issue("1"), issue("2"), issue("3", ["2"])];
+  assert.equal(schedule(items, { from: monday, days: 1, skipWeekends: false, capacity: 1 })[0].id, "2");
+});
+
+test("overloaded finds days above capacity", () => {
+  const items = [issue("1", [], "2026-12-14", "2026-12-15"), issue("2", [], "2026-12-15", "2026-12-16"), issue("3", [], "2026-12-15", "2026-12-15", true)];
+  assert.deepEqual([...overloaded(items, 1, false).keys()], [num("2026-12-15")]);
 });
