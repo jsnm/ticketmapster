@@ -14,8 +14,14 @@ import (
 )
 
 func TestSyncPlan(t *testing.T) {
+	details := 0
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/issues/1/comments"):
+			io.WriteString(w, `[{"user":{"login":"bo"},"created_at":"2026-12-02T00:00:00Z","body_html":"<p>Agreed</p>","html_url":"u"}]`)
+		case strings.HasSuffix(r.URL.Path, "/issues/1"):
+			details++
+			io.WriteString(w, `{"title":"Design","state":"open","user":{"login":"al"},"body_html":"<p>Spec</p>","labels":[{"name":"ui","color":"fff"}],"comments":1}`)
 		case strings.HasSuffix(r.URL.Path, "/blocked_by"):
 			io.WriteString(w, `[{"number":1,"repository_url":"http://`+r.Host+`/repos/x/y"}]`)
 		case r.URL.Query().Get("page") == "1":
@@ -31,7 +37,7 @@ func TestSyncPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := server{db, github.New(gh.URL, gh.Client()), auth.Proxy()}
+	s := server{db: db, gh: github.New(gh.URL, gh.Client()), identity: auth.Proxy(), details: &detailCache{m: map[string]cached{}}}
 	call := func(user, method, path, body string, code int, contains string) {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/"+path, strings.NewReader(body))
@@ -48,6 +54,14 @@ func TestSyncPlan(t *testing.T) {
 	call("", "GET", "projects", "", 401, "")
 	call("a", "POST", "sync", repo, 200, `"github":["1"]`)
 	call("b", "GET", "projects", "", 200, "[]")
+	call("a", "GET", "issue?repo=x/y&id=1", "", 200, `"comments":[{"author":"bo"`)
+	call("a", "GET", "issue?repo=x/y&id=1", "", 200, `Spec`)
+	if details != 1 {
+		t.Fatalf("issue details fetched %d times, want 1 (cached)", details)
+	}
+	call("b", "GET", "issue?repo=x/y&id=1", "", 404, "")
+	call("a", "GET", "issue?repo=x/y&id=42", "", 404, "")
+	call("a", "GET", "issue?repo=x/y&id=../1", "", 400, "")
 	plan := `{"repo":"x/y","revision":1,"id":"1","start":"2026-12-01","end":"2026-12-02"}`
 	call("b", "PUT", "plan", plan, 404, "")
 	call("a", "PUT", "plan", `{"repo":"x/y","revision":1,"id":"1","local":["2"]}`, 422, "cycle")

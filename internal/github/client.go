@@ -98,3 +98,92 @@ func (g Client) Fetch(ctx context.Context, repo string) ([]store.Ticket, error) 
 }
 
 func New(base string, c *http.Client) Client { return Client{base, c} }
+
+// Label is a GitHub issue label.
+type Label struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+// Comment is one issue comment with GitHub-rendered, sanitized HTML.
+type Comment struct {
+	Author  string `json:"author"`
+	Created string `json:"created"`
+	HTML    string `json:"html"`
+	URL     string `json:"url"`
+}
+
+// Detail is an issue's description and first page of comments.
+type Detail struct {
+	Title    string    `json:"title"`
+	State    string    `json:"state"`
+	Author   string    `json:"author"`
+	Created  string    `json:"created"`
+	URL      string    `json:"url"`
+	HTML     string    `json:"html"`
+	Labels   []Label   `json:"labels"`
+	Count    int       `json:"commentCount"`
+	Comments []Comment `json:"comments"`
+}
+
+type user struct {
+	Login string
+}
+
+// get decodes one GitHub API response, asking for rendered HTML bodies.
+func (g Client) get(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", g.base+"/repos/"+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "TicketMapster")
+	req.Header.Set("Accept", "application/vnd.github.html+json")
+	res, err := g.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	switch {
+	case res.StatusCode == 200:
+		return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out)
+	case (res.StatusCode == 403 || res.StatusCode == 429) && res.Header.Get("X-RateLimit-Remaining") == "0":
+		return fmt.Errorf("GitHub rate limit reached; try again later")
+	default:
+		return fmt.Errorf("GitHub returned %s", res.Status)
+	}
+}
+
+// Detail fetches an issue's rendered description and up to 100 comments.
+func (g Client) Detail(ctx context.Context, repo, number string) (Detail, error) {
+	var raw struct {
+		Title, State string
+		User         user
+		Created      string `json:"created_at"`
+		URL          string `json:"html_url"`
+		HTML         string `json:"body_html"`
+		Labels       []Label
+		Comments     int
+	}
+	if err := g.get(ctx, repo+"/issues/"+number, &raw); err != nil {
+		return Detail{}, err
+	}
+	d := Detail{Title: raw.Title, State: raw.State, Author: raw.User.Login, Created: raw.Created, URL: raw.URL, HTML: raw.HTML, Labels: raw.Labels, Count: raw.Comments, Comments: []Comment{}}
+	if d.Labels == nil {
+		d.Labels = []Label{}
+	}
+	if raw.Comments > 0 {
+		var comments []struct {
+			User    user
+			Created string `json:"created_at"`
+			HTML    string `json:"body_html"`
+			URL     string `json:"html_url"`
+		}
+		if err := g.get(ctx, repo+"/issues/"+number+"/comments?per_page=100", &comments); err != nil {
+			return Detail{}, err
+		}
+		for _, c := range comments {
+			d.Comments = append(d.Comments, Comment{c.User.Login, c.Created, c.HTML, c.URL})
+		}
+	}
+	return d, nil
+}

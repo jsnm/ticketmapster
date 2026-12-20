@@ -18,19 +18,64 @@ import (
 
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 func New(db *sql.DB, gh github.Client, identity *auth.Auth) http.Handler {
-	return server{db, gh, identity}.routes()
+	return server{db: db, gh: gh, identity: identity, details: &detailCache{m: map[string]cached{}}}.routes()
 }
 
 type server struct {
 	db       *sql.DB
 	gh       github.Client
 	identity *auth.Auth
+	details  *detailCache
 }
+
+// detailCache keeps issue details briefly to spare the GitHub rate limit.
+type detailCache struct {
+	mu sync.Mutex
+	m  map[string]cached
+}
+type cached struct {
+	detail  github.Detail
+	expires time.Time
+}
+
+const detailTTL = 5 * time.Minute
+
+func (c *detailCache) get(key string) (github.Detail, bool) {
+	if c == nil {
+		return github.Detail{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[key]
+	return e.detail, ok && time.Now().Before(e.expires)
+}
+func (c *detailCache) put(key string, d github.Detail) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if len(c.m) >= 256 {
+		for k, e := range c.m {
+			if now.After(e.expires) {
+				delete(c.m, k)
+			}
+		}
+		if len(c.m) >= 256 {
+			clear(c.m)
+		}
+	}
+	c.m[key] = cached{d, now.Add(detailTTL)}
+}
+
 type plan struct {
 	ID, Start, End string
 	Local          []string
@@ -98,6 +143,10 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, projects)
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/api/issue" {
+		s.issue(w, r, owner)
 		return
 	}
 	sync := r.Method == "POST" && r.URL.Path == "/api/sync"
@@ -202,4 +251,46 @@ func (s server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, p)
+}
+
+// issue returns the GitHub description and comments of an issue in one of the
+// caller's imported projects, so the endpoint cannot fetch arbitrary repos.
+func (s server) issue(w http.ResponseWriter, r *http.Request, owner string) {
+	repo, id := r.URL.Query().Get("repo"), r.URL.Query().Get("id")
+	if n, err := strconv.Atoi(id); err != nil || n <= 0 || !repoName.MatchString(repo) {
+		http.Error(w, "Use repo=owner/repository&id=number", 400)
+		return
+	}
+	var raw []byte
+	err := s.db.QueryRowContext(r.Context(), "SELECT tickets FROM projects WHERE owner=? AND repo=?", owner, repo).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	} else if err != nil {
+		fail(w, err)
+		return
+	}
+	var items []store.Ticket
+	if err = json.Unmarshal(raw, &items); err != nil {
+		fail(w, err)
+		return
+	}
+	if !slices.ContainsFunc(items, func(t store.Ticket) bool { return t.ID == id }) {
+		http.NotFound(w, r)
+		return
+	}
+	key := repo + "#" + id
+	if d, ok := s.details.get(key); ok {
+		respond(w, d)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	d, err := s.gh.Detail(ctx, repo, id)
+	if err != nil {
+		http.Error(w, err.Error(), 502)
+		return
+	}
+	s.details.put(key, d)
+	respond(w, d)
 }
